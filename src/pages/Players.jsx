@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 import { useAuction } from "../context/AuctionContext.jsx";
 
 import {
     roles,
     roleIcons,
-    isAssignedPlayer
+    isAssignedPlayer,
+    MAX_RETENTIONS
 } from "../utils/storage.js";
 
 import { downloadPlayersPDF } from "../utils/pdfExport.js";
@@ -20,11 +21,16 @@ import {
     Save,
     X,
     Download,
-    RotateCcw
+    RotateCcw,
+    ShieldCheck,
+    Eye,
+    LoaderCircle,
+    WifiOff,
+    Radio
 } from "lucide-react";
 
 const inputClass =
-    "w-full bg-slate-800 border border-slate-700 rounded-lg p-3";
+    "w-full bg-slate-800 border border-slate-700 rounded-lg p-3 disabled:opacity-50";
 
 const sectionClass =
     "bg-slate-900 border border-slate-700 rounded-xl p-6";
@@ -36,7 +42,14 @@ const statusColors = {
     Retained: "bg-purple-500/10 text-purple-400"
 };
 
-function CategoryOptions({ value, onChange, name }) {
+// CATEGORY SELECTION
+
+function CategoryOptions({
+    value,
+    onChange,
+    name,
+    disabled = false
+}) {
 
     return (
 
@@ -46,7 +59,11 @@ function CategoryOptions({ value, onChange, name }) {
 
                 <label
                     key={role}
-                    className={`cursor-pointer border rounded-xl p-3 flex items-center gap-3 ${
+                    className={`border rounded-xl p-3 flex items-center gap-3 ${
+                        disabled
+                            ? "opacity-50 cursor-not-allowed"
+                            : "cursor-pointer"
+                    } ${
                         value === role
                             ? "border-yellow-400 bg-yellow-400/10"
                             : "border-slate-700 bg-slate-800"
@@ -60,15 +77,14 @@ function CategoryOptions({ value, onChange, name }) {
                         checked={value === role}
                         onChange={() => onChange(role)}
                         className="accent-yellow-400"
+                        disabled={disabled}
                         required
                     />
 
                     <span>{roleIcons[role]}</span>
 
                     <span className="font-medium">
-
                         {role}
-
                     </span>
 
                 </label>
@@ -76,7 +92,6 @@ function CategoryOptions({ value, onChange, name }) {
             ))}
 
         </div>
-
     );
 }
 
@@ -88,7 +103,16 @@ function Players() {
         addPlayer,
         editPlayer,
         deletePlayer,
-        makeAvailable
+        makeAvailable,
+
+        // FIREBASE STATES
+        isAdmin,
+        loading,
+        saving,
+        syncError,
+        databaseReady,
+        isLive
+
     } = useAuction();
 
     const [name, setName] = useState("");
@@ -108,7 +132,36 @@ function Players() {
     const [message, setMessage] = useState("");
     const [error, setError] = useState("");
 
+    const canModify =
+        isAdmin &&
+        databaseReady &&
+        isLive &&
+        !loading &&
+        !saving &&
+        !syncError;
+
+    // CLEAR ADMIN FORM DATA AFTER LOGOUT
+
+    useEffect(() => {
+
+        if (!isAdmin) {
+
+            setName("");
+            setRole("");
+            setBulkNames("");
+            setBulkRole("");
+            setEditingId(null);
+            setEditName("");
+            setEditRole("");
+            setMessage("");
+            setError("");
+        }
+
+    }, [isAdmin]);
+
+    // ==========================================
     // PLAYER STATISTICS
+    // ==========================================
 
     const totalPlayers = data.players.length;
 
@@ -140,6 +193,9 @@ function Players() {
         .filter(t => t.type === "Retained")
         .reduce((sum, t) => sum + t.points, 0);
 
+    const maxLeagueRetentions =
+        data.teams.length * MAX_RETENTIONS;
+
     const allCategories = [
         ...new Set([
             ...roles,
@@ -147,7 +203,9 @@ function Players() {
         ])
     ];
 
+    // ==========================================
     // NOTIFICATIONS
+    // ==========================================
 
     function showSuccess(text) {
 
@@ -161,13 +219,66 @@ function Players() {
         setMessage("");
     }
 
-    // INDIVIDUAL REGISTRATION
+    function clearNotifications() {
 
-    function handleAddPlayer(e) {
+        setMessage("");
+        setError("");
+    }
+
+    // ==========================================
+    // ADMIN VALIDATION
+    // ==========================================
+
+    function requireModificationAccess() {
+
+        if (!isAdmin) {
+            throw new Error(
+                "Administrator login required"
+            );
+        }
+
+        if (loading) {
+            throw new Error(
+                "Auction data is loading"
+            );
+        }
+
+        if (syncError) {
+            throw new Error(syncError);
+        }
+
+        if (!databaseReady) {
+            throw new Error(
+                "Cloud database has not been initialized"
+            );
+        }
+
+        if (!isLive) {
+            throw new Error(
+                "Internet connection unavailable"
+            );
+        }
+
+        if (saving) {
+            throw new Error(
+                "Another operation is in progress"
+            );
+        }
+    }
+
+    // ==========================================
+    // INDIVIDUAL REGISTRATION
+    // ==========================================
+
+    async function handleAddPlayer(e) {
 
         e.preventDefault();
 
+        clearNotifications();
+
         try {
+
+            requireModificationAccess();
 
             if (!name.trim()) {
                 throw new Error("Enter player name");
@@ -177,9 +288,11 @@ function Players() {
                 throw new Error("Select player category");
             }
 
-            addPlayer(name, role);
+            await addPlayer(name, role);
 
-            showSuccess(`${name.trim()} registered successfully`);
+            showSuccess(
+                `${name.trim()} registered successfully`
+            );
 
             setName("");
             setRole("");
@@ -190,13 +303,19 @@ function Players() {
         }
     }
 
+    // ==========================================
     // BULK REGISTRATION
+    // ==========================================
 
-    function handleBulkAdd(e) {
+    async function handleBulkAdd(e) {
 
         e.preventDefault();
 
+        clearNotifications();
+
         try {
+
+            requireModificationAccess();
 
             if (!roles.includes(bulkRole)) {
                 throw new Error("Select a category");
@@ -208,7 +327,9 @@ function Players() {
                 .filter(Boolean);
 
             if (names.length === 0) {
-                throw new Error("Enter at least one player name");
+                throw new Error(
+                    "Enter at least one player name"
+                );
             }
 
             const newPlayers = names.map(playerName => ({
@@ -218,8 +339,10 @@ function Players() {
                 status: "Available"
             }));
 
-            updateData({
+            await updateData({
+
                 ...data,
+
                 players: [
                     ...data.players,
                     ...newPlayers
@@ -239,16 +362,19 @@ function Players() {
         }
     }
 
+    // ==========================================
     // EDIT PLAYER
+    // ==========================================
 
     function startEdit(player) {
+
+        if (!canModify) return;
 
         setEditingId(player.id);
         setEditName(player.name);
         setEditRole(player.role);
 
-        setError("");
-        setMessage("");
+        clearNotifications();
     }
 
     function cancelEdit() {
@@ -258,18 +384,24 @@ function Players() {
         setEditRole("");
     }
 
-    function handleEditPlayer(e) {
+    async function handleEditPlayer(e) {
 
         e.preventDefault();
 
+        clearNotifications();
+
         try {
 
-            editPlayer(editingId, {
+            requireModificationAccess();
+
+            await editPlayer(editingId, {
                 name: editName,
                 role: editRole
             });
 
-            showSuccess("Player updated successfully");
+            showSuccess(
+                "Player updated successfully"
+            );
 
             cancelEdit();
 
@@ -279,32 +411,38 @@ function Players() {
         }
     }
 
+    // ==========================================
     // DELETE PLAYER
+    // ==========================================
 
-    function handleDelete(player) {
+    async function handleDelete(player) {
 
-        if (isAssignedPlayer(player)) {
-
-            showError(
-                "Undo the sale or retention before deleting this player"
-            );
-
-            return;
-        }
-
-        if (!window.confirm(
-            `Delete ${player.name}?`
-        )) return;
+        clearNotifications();
 
         try {
 
-            deletePlayer(player.id);
+            requireModificationAccess();
+
+            if (isAssignedPlayer(player)) {
+
+                throw new Error(
+                    "Undo the sale or retention before deleting this player"
+                );
+            }
+
+            if (!window.confirm(
+                `Delete ${player.name}?`
+            )) return;
+
+            await deletePlayer(player.id);
 
             if (editingId === player.id) {
                 cancelEdit();
             }
 
-            showSuccess(`${player.name} deleted successfully`);
+            showSuccess(
+                `${player.name} deleted successfully`
+            );
 
         } catch (err) {
 
@@ -312,17 +450,23 @@ function Players() {
         }
     }
 
+    // ==========================================
     // INDIVIDUAL RE-AUCTION
+    // ==========================================
 
-    function handleMakeAvailable(player) {
+    async function handleMakeAvailable(player) {
 
-        if (!window.confirm(
-            `Make ${player.name} available for auction again?`
-        )) return;
+        clearNotifications();
 
         try {
 
-            makeAvailable(player.id);
+            requireModificationAccess();
+
+            if (!window.confirm(
+                `Make ${player.name} available for auction again?`
+            )) return;
+
+            await makeAvailable(player.id);
 
             showSuccess(
                 `${player.name} is available for auction again`
@@ -334,15 +478,30 @@ function Players() {
         }
     }
 
+    // ==========================================
     // PDF EXPORT
+    // AVAILABLE TO EVERYONE
+    // ==========================================
 
     function handleDownloadPDF() {
 
         try {
 
+            if (!databaseReady || loading) {
+                throw new Error(
+                    "Player data is not available yet"
+                );
+            }
+
+            if (!isLive && !window.confirm(
+                "Connection unavailable. Download the last received player data?"
+            )) return;
+
             downloadPlayersPDF(data);
 
-            showSuccess("Registered players PDF downloaded");
+            showSuccess(
+                "Registered players PDF generated"
+            );
 
         } catch (err) {
 
@@ -350,7 +509,9 @@ function Players() {
         }
     }
 
+    // ==========================================
     // SEARCH AND FILTER
+    // ==========================================
 
     const filteredPlayers = data.players.filter(player => {
 
@@ -388,9 +549,32 @@ function Players() {
         );
     });
 
+    // ==========================================
+    // LOADING SCREEN
+    // ==========================================
+
+    if (loading) {
+
+        return (
+
+            <div className="min-h-[60vh] flex flex-col items-center justify-center">
+
+                <LoaderCircle
+                    size={42}
+                    className="animate-spin text-yellow-400"
+                />
+
+                <p className="text-slate-400 mt-4">
+                    Loading registered players...
+                </p>
+
+            </div>
+        );
+    }
+
     return (
 
-        <div className="p-6 max-w-[1600px] mx-auto">
+        <div className="p-2 sm:p-6 max-w-[1600px] mx-auto">
 
             {/* PAGE HEADER */}
 
@@ -402,21 +586,64 @@ function Players() {
 
                         <Users className="text-yellow-400" />
 
-                        Player Management
+                        {isAdmin
+                            ? "Player Management"
+                            : "Registered Players"}
 
                     </h1>
 
                     <p className="text-slate-400 mt-2">
 
-                        Register and manage SPL Season 9 players
+                        {isAdmin
+                            ? "Register and manage SPL Season 9 players"
+                            : "View SPL Season 9 players and live auction results"}
 
                     </p>
+
+                    <div className="flex flex-wrap items-center gap-3 mt-3">
+
+                        {isAdmin ? (
+
+                            <span className="flex items-center gap-2 bg-green-500/10 text-green-400 px-3 py-1.5 rounded-lg text-sm">
+
+                                <ShieldCheck size={16} />
+
+                                Administrator Mode
+
+                            </span>
+
+                        ) : (
+
+                            <span className="flex items-center gap-2 bg-blue-500/10 text-blue-400 px-3 py-1.5 rounded-lg text-sm">
+
+                                <Eye size={16} />
+
+                                Spectator Mode
+
+                            </span>
+
+                        )}
+
+                        {isLive && databaseReady && !syncError && (
+
+                            <span className="flex items-center gap-2 text-green-400 text-sm">
+
+                                <Radio size={16} />
+
+                                Live Updates
+
+                            </span>
+
+                        )}
+
+                    </div>
 
                 </div>
 
                 <button
                     onClick={handleDownloadPDF}
-                    className="bg-green-600 hover:bg-green-700 px-5 py-3 rounded-xl font-bold flex items-center gap-2"
+                    disabled={!databaseReady}
+                    className="bg-green-600 hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed px-5 py-3 rounded-xl font-bold flex items-center gap-2"
                 >
 
                     <Download size={20} />
@@ -426,6 +653,88 @@ function Players() {
                 </button>
 
             </div>
+
+            {/* FIREBASE CONNECTION ERROR */}
+
+            {syncError && (
+
+                <div className="mt-5 p-4 bg-red-500/10 border border-red-500/40 rounded-xl text-red-400">
+
+                    <p className="font-bold">
+                        Synchronization Error
+                    </p>
+
+                    <p className="text-sm mt-1">
+                        {syncError}
+                    </p>
+
+                </div>
+
+            )}
+
+            {/* OFFLINE WARNING */}
+
+            {!isLive && !syncError && (
+
+                <div className="mt-5 p-4 bg-orange-500/10 border border-orange-500/40 rounded-xl text-orange-400 flex items-center gap-3">
+
+                    <WifiOff size={22} />
+
+                    <div>
+
+                        <p className="font-bold">
+                            Live connection unavailable
+                        </p>
+
+                        <p className="text-sm mt-1">
+                            Displayed data may be outdated.
+                            Editing is disabled until the connection returns.
+                        </p>
+
+                    </div>
+
+                </div>
+
+            )}
+
+            {/* DATABASE INITIALIZATION WARNING */}
+
+            {!databaseReady && !syncError && isLive && (
+
+                <div className="mt-5 p-4 bg-yellow-500/10 border border-yellow-500/40 rounded-xl text-yellow-400">
+
+                    <p className="font-bold">
+                        Auction database not initialized
+                    </p>
+
+                    <p className="text-sm mt-1">
+
+                        {isAdmin
+                            ? "Import the initial auction data from Settings when migration is ready."
+                            : "Player registrations will appear once the administrator initializes the auction."}
+
+                    </p>
+
+                </div>
+
+            )}
+
+            {/* SAVING INDICATOR */}
+
+            {saving && isAdmin && (
+
+                <div className="mt-5 p-4 bg-blue-500/10 border border-blue-500/40 rounded-xl text-blue-400 flex items-center gap-3">
+
+                    <LoaderCircle
+                        size={22}
+                        className="animate-spin"
+                    />
+
+                    Saving changes to Firebase...
+
+                </div>
+
+            )}
 
             {/* NOTIFICATIONS */}
 
@@ -467,15 +776,11 @@ function Players() {
                     >
 
                         <p className="text-slate-400">
-
                             {label}
-
                         </p>
 
                         <h2 className={`text-3xl font-bold mt-2 ${color}`}>
-
                             {count}
-
                         </h2>
 
                     </div>
@@ -489,18 +794,28 @@ function Players() {
             <div className="bg-purple-500/5 border border-purple-500/40 rounded-xl p-6 mt-6">
 
                 <h2 className="text-xl font-bold text-purple-400">
-
                     🛡️ Retention Overview
-
                 </h2>
 
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-5">
 
                     {[
-                        ["Total Retained", `${retainedCount}/8`],
-                        ["Direct Retentions", directRetentionCount],
-                        ["Paid Retentions", paidRetentionCount],
-                        ["Retention Points Spent", retentionPoints]
+                        [
+                            "Total Retained",
+                            `${retainedCount}/${maxLeagueRetentions}`
+                        ],
+                        [
+                            "Direct Retentions",
+                            directRetentionCount
+                        ],
+                        [
+                            "Paid Retentions",
+                            paidRetentionCount
+                        ],
+                        [
+                            "Retention Points Spent",
+                            retentionPoints
+                        ]
                     ].map(([label, value]) => (
 
                         <div
@@ -509,15 +824,11 @@ function Players() {
                         >
 
                             <p className="text-slate-400 text-sm">
-
                                 {label}
-
                             </p>
 
                             <h3 className="text-3xl font-bold text-purple-400 mt-2">
-
                                 {value}
-
                             </h3>
 
                         </div>
@@ -542,17 +853,13 @@ function Players() {
                         <div className="flex items-center gap-3">
 
                             <span className="text-3xl">
-
                                 {roleIcons[category]}
-
                             </span>
 
                             <div>
 
                                 <p className="text-slate-400">
-
                                     {category}
-
                                 </p>
 
                                 <h3 className="text-2xl font-bold">
@@ -575,126 +882,144 @@ function Players() {
 
             </div>
 
-            {/* REGISTRATION FORMS */}
+            {/* ADMIN ONLY REGISTRATION FORMS */}
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">
+            {isAdmin && (
 
-                {/* INDIVIDUAL REGISTRATION */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">
 
-                <form
-                    onSubmit={handleAddPlayer}
-                    className={sectionClass}
-                >
+                    {/* INDIVIDUAL REGISTRATION */}
 
-                    <h2 className="text-xl font-bold flex items-center gap-2">
-
-                        <UserPlus className="text-yellow-400" />
-
-                        Register Player
-
-                    </h2>
-
-                    <label className="block mt-5 mb-2">
-
-                        Player Name
-
-                    </label>
-
-                    <input
-                        value={name}
-                        onChange={e => setName(e.target.value)}
-                        placeholder="Enter player name"
-                        className={inputClass}
-                        required
-                    />
-
-                    <label className="block mt-5 mb-3">
-
-                        Select Category
-
-                    </label>
-
-                    <CategoryOptions
-                        value={role}
-                        onChange={setRole}
-                        name="singleCategory"
-                    />
-
-                    <button
-                        type="submit"
-                        className="w-full bg-yellow-400 hover:bg-yellow-500 text-black font-bold rounded-xl p-3 mt-5"
+                    <form
+                        onSubmit={handleAddPlayer}
+                        className={sectionClass}
                     >
 
-                        Register Player
+                        <h2 className="text-xl font-bold flex items-center gap-2">
 
-                    </button>
+                            <UserPlus className="text-yellow-400" />
 
-                </form>
+                            Register Player
 
-                {/* BULK REGISTRATION */}
+                        </h2>
 
-                <form
-                    onSubmit={handleBulkAdd}
-                    className={sectionClass}
-                >
+                        <label className="block mt-5 mb-2">
+                            Player Name
+                        </label>
 
-                    <h2 className="text-xl font-bold flex items-center gap-2">
+                        <input
+                            value={name}
+                            onChange={e => setName(e.target.value)}
+                            placeholder="Enter player name"
+                            className={inputClass}
+                            disabled={!canModify}
+                            required
+                        />
 
-                        <ListPlus className="text-yellow-400" />
+                        <label className="block mt-5 mb-3">
+                            Select Category
+                        </label>
 
-                        Bulk Registration
+                        <CategoryOptions
+                            value={role}
+                            onChange={setRole}
+                            name="singleCategory"
+                            disabled={!canModify}
+                        />
 
-                    </h2>
+                        <button
+                            type="submit"
+                            disabled={!canModify}
+                            className="w-full bg-yellow-400 hover:bg-yellow-500 disabled:opacity-40 disabled:cursor-not-allowed text-black font-bold rounded-xl p-3 mt-5 flex items-center justify-center gap-2"
+                        >
 
-                    <label className="block mt-5 mb-2">
+                            {saving && (
+                                <LoaderCircle
+                                    size={18}
+                                    className="animate-spin"
+                                />
+                            )}
 
-                        Player Names
+                            {saving
+                                ? "Saving..."
+                                : "Register Player"}
 
-                    </label>
+                        </button>
 
-                    <textarea
-                        value={bulkNames}
-                        onChange={e => setBulkNames(e.target.value)}
-                        placeholder={"Player 1\nPlayer 2\nPlayer 3"}
-                        rows={5}
-                        className={inputClass}
-                        required
-                    />
+                    </form>
 
-                    <p className="text-slate-400 text-sm mt-2">
+                    {/* BULK REGISTRATION */}
 
-                        Enter one name per line or separate names with commas.
-
-                    </p>
-
-                    <label className="block mt-5 mb-3">
-
-                        Select Category
-
-                    </label>
-
-                    <CategoryOptions
-                        value={bulkRole}
-                        onChange={setBulkRole}
-                        name="bulkCategory"
-                    />
-
-                    <button
-                        type="submit"
-                        className="w-full bg-blue-600 hover:bg-blue-700 font-bold rounded-xl p-3 mt-5"
+                    <form
+                        onSubmit={handleBulkAdd}
+                        className={sectionClass}
                     >
 
-                        Register All Players
+                        <h2 className="text-xl font-bold flex items-center gap-2">
 
-                    </button>
+                            <ListPlus className="text-yellow-400" />
 
-                </form>
+                            Bulk Registration
 
-            </div>
+                        </h2>
 
-            {/* EDIT PLAYER FORM */}
+                        <label className="block mt-5 mb-2">
+                            Player Names
+                        </label>
 
-            {editingId && (
+                        <textarea
+                            value={bulkNames}
+                            onChange={e => setBulkNames(e.target.value)}
+                            placeholder={"Player 1\nPlayer 2\nPlayer 3"}
+                            rows={5}
+                            className={inputClass}
+                            disabled={!canModify}
+                            required
+                        />
+
+                        <p className="text-slate-400 text-sm mt-2">
+                            Enter one name per line or separate names with commas.
+                        </p>
+
+                        <label className="block mt-5 mb-3">
+                            Select Category
+                        </label>
+
+                        <CategoryOptions
+                            value={bulkRole}
+                            onChange={setBulkRole}
+                            name="bulkCategory"
+                            disabled={!canModify}
+                        />
+
+                        <button
+                            type="submit"
+                            disabled={!canModify}
+                            className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed font-bold rounded-xl p-3 mt-5 flex items-center justify-center gap-2"
+                        >
+
+                            {saving && (
+                                <LoaderCircle
+                                    size={18}
+                                    className="animate-spin"
+                                />
+                            )}
+
+                            {saving
+                                ? "Saving..."
+                                : "Register All Players"}
+
+                        </button>
+
+                    </form>
+
+                </div>
+
+            )}
+
+            {/* ADMIN ONLY EDIT FORM */}
+
+            {isAdmin && editingId && (
 
                 <form
                     onSubmit={handleEditPlayer}
@@ -702,53 +1027,64 @@ function Players() {
                 >
 
                     <h2 className="text-xl font-bold text-yellow-400">
-
                         Edit Player
-
                     </h2>
 
                     <label className="block mt-5 mb-2">
-
                         Player Name
-
                     </label>
 
                     <input
                         value={editName}
                         onChange={e => setEditName(e.target.value)}
                         className={inputClass}
+                        disabled={!canModify}
                         required
                     />
 
                     <label className="block mt-5 mb-3">
-
                         Player Category
-
                     </label>
 
                     <CategoryOptions
                         value={editRole}
                         onChange={setEditRole}
                         name="editCategory"
+                        disabled={!canModify}
                     />
 
                     <div className="flex gap-3 mt-5">
 
                         <button
                             type="submit"
-                            className="bg-yellow-400 text-black font-bold px-5 py-3 rounded-lg flex items-center gap-2"
+                            disabled={!canModify}
+                            className="bg-yellow-400 disabled:opacity-40 text-black font-bold px-5 py-3 rounded-lg flex items-center gap-2"
                         >
 
-                            <Save size={18} />
+                            {saving ? (
 
-                            Save Changes
+                                <LoaderCircle
+                                    size={18}
+                                    className="animate-spin"
+                                />
+
+                            ) : (
+
+                                <Save size={18} />
+
+                            )}
+
+                            {saving
+                                ? "Saving..."
+                                : "Save Changes"}
 
                         </button>
 
                         <button
                             type="button"
                             onClick={cancelEdit}
-                            className="bg-slate-700 px-5 py-3 rounded-lg flex items-center gap-2"
+                            disabled={saving}
+                            className="bg-slate-700 disabled:opacity-40 px-5 py-3 rounded-lg flex items-center gap-2"
                         >
 
                             <X size={18} />
@@ -768,9 +1104,7 @@ function Players() {
             <div className={`${sectionClass} mt-8`}>
 
                 <h2 className="text-xl font-bold">
-
                     Registered Players ({totalPlayers})
-
                 </h2>
 
                 {/* FILTERS */}
@@ -800,9 +1134,7 @@ function Players() {
                     >
 
                         <option value="All">
-
                             All Categories
-
                         </option>
 
                         {allCategories.map(category => (
@@ -811,9 +1143,7 @@ function Players() {
                                 key={category}
                                 value={category}
                             >
-
                                 {category}
-
                             </option>
 
                         ))}
@@ -826,15 +1156,25 @@ function Players() {
                         className={inputClass}
                     >
 
-                        <option value="All">All Statuses</option>
+                        <option value="All">
+                            All Statuses
+                        </option>
 
-                        <option value="Available">Available</option>
+                        <option value="Available">
+                            Available
+                        </option>
 
-                        <option value="Sold">Sold</option>
+                        <option value="Sold">
+                            Sold
+                        </option>
 
-                        <option value="Unsold">Unsold</option>
+                        <option value="Unsold">
+                            Unsold
+                        </option>
 
-                        <option value="Retained">Retained</option>
+                        <option value="Retained">
+                            Retained
+                        </option>
 
                     </select>
 
@@ -855,12 +1195,24 @@ function Players() {
                             <tr>
 
                                 <th className="p-4">S.No</th>
+
                                 <th className="p-4">Player Name</th>
+
                                 <th className="p-4">Category</th>
+
                                 <th className="p-4">Status</th>
+
                                 <th className="p-4">Team</th>
+
                                 <th className="p-4">Points</th>
-                                <th className="p-4">Actions</th>
+
+                                {isAdmin && (
+
+                                    <th className="p-4">
+                                        Actions
+                                    </th>
+
+                                )}
 
                             </tr>
 
@@ -878,7 +1230,8 @@ function Players() {
                                     t => t.id === transaction?.teamId
                                 );
 
-                                const assigned = isAssignedPlayer(player);
+                                const assigned =
+                                    isAssignedPlayer(player);
 
                                 return (
 
@@ -888,15 +1241,11 @@ function Players() {
                                     >
 
                                         <td className="p-4">
-
                                             {index + 1}
-
                                         </td>
 
                                         <td className="p-4 font-bold">
-
                                             {player.name}
-
                                         </td>
 
                                         <td className="p-4 whitespace-nowrap">
@@ -956,56 +1305,67 @@ function Players() {
 
                                         </td>
 
-                                        <td className="p-4">
+                                        {/* ADMIN ONLY ACTIONS */}
 
-                                            <div className="flex items-center gap-4">
+                                        {isAdmin && (
 
-                                                <button
-                                                    onClick={() => startEdit(player)}
-                                                    className="text-blue-400 hover:text-blue-300 flex items-center gap-1"
-                                                >
+                                            <td className="p-4">
 
-                                                    <Pencil size={17} />
-
-                                                    Edit
-
-                                                </button>
-
-                                                <button
-                                                    disabled={assigned}
-                                                    onClick={() => handleDelete(player)}
-                                                    title={
-                                                        assigned
-                                                            ? "Undo allocation before deleting"
-                                                            : "Delete player"
-                                                    }
-                                                    className="text-red-400 hover:text-red-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1"
-                                                >
-
-                                                    <Trash2 size={17} />
-
-                                                    Delete
-
-                                                </button>
-
-                                                {player.status === "Unsold" && (
+                                                <div className="flex items-center gap-4">
 
                                                     <button
-                                                        onClick={() => handleMakeAvailable(player)}
-                                                        className="text-orange-400 hover:text-orange-300 flex items-center gap-1 whitespace-nowrap"
+                                                        disabled={!canModify}
+                                                        onClick={() => startEdit(player)}
+                                                        className="text-blue-400 hover:text-blue-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1"
                                                     >
 
-                                                        <RotateCcw size={17} />
+                                                        <Pencil size={17} />
 
-                                                        Re-Auction
+                                                        Edit
 
                                                     </button>
 
-                                                )}
+                                                    <button
+                                                        disabled={
+                                                            assigned ||
+                                                            !canModify
+                                                        }
+                                                        onClick={() => handleDelete(player)}
+                                                        title={
+                                                            assigned
+                                                                ? "Undo allocation before deleting"
+                                                                : "Delete player"
+                                                        }
+                                                        className="text-red-400 hover:text-red-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1"
+                                                    >
 
-                                            </div>
+                                                        <Trash2 size={17} />
 
-                                        </td>
+                                                        Delete
+
+                                                    </button>
+
+                                                    {player.status === "Unsold" && (
+
+                                                        <button
+                                                            disabled={!canModify}
+                                                            onClick={() => handleMakeAvailable(player)}
+                                                            className="text-orange-400 hover:text-orange-300 disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1 whitespace-nowrap"
+                                                        >
+
+                                                            <RotateCcw size={17} />
+
+                                                            Re-Auction
+
+                                                        </button>
+
+                                                    )}
+
+                                                </div>
+
+                                            </td>
+
+                                        )}
 
                                     </tr>
 
@@ -1017,11 +1377,13 @@ function Players() {
                                 <tr>
 
                                     <td
-                                        colSpan={7}
+                                        colSpan={isAdmin ? 7 : 6}
                                         className="p-12 text-center text-slate-400"
                                     >
 
-                                        No players found
+                                        {!databaseReady
+                                            ? "Waiting for auction data"
+                                            : "No players found"}
 
                                     </td>
 

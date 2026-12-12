@@ -1,12 +1,23 @@
 import {
     createContext,
     useContext,
+    useEffect,
+    useRef,
     useState
 } from "react";
 
 import {
-    loadData,
-    saveData,
+    onSnapshot,
+    runTransaction,
+    serverTimestamp
+} from "firebase/firestore";
+
+import { auth, db, auctionRef, ADMIN_UID } from "../firebase.js";
+
+import { useAuth } from "./AuthContext.jsx";
+
+import {
+    initialData,
     normalizeData,
     roles,
     MAX_RETENTIONS,
@@ -18,20 +29,273 @@ const AuctionContext = createContext(null);
 
 export function AuctionProvider({ children }) {
 
-    const [data, setData] = useState(() => loadData());
+    const { isAdmin, authLoading } = useAuth();
 
-    // UPDATE AND SAVE DATA
+    const [data, setData] = useState(() =>
+        normalizeData(
+            JSON.parse(JSON.stringify(initialData))
+        )
+    );
 
-    function updateData(newData) {
+    const [version, setVersion] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [saving, setSaving] = useState(false);
+    const [syncError, setSyncError] = useState("");
+    const [databaseReady, setDatabaseReady] = useState(false);
+    const [isLive, setIsLive] = useState(false);
 
-        const normalizedData = normalizeData(newData);
+    const savingRef = useRef(false);
 
-        saveData(normalizedData);
+    // ==========================================
+    // LIVE FIRESTORE SYNCHRONIZATION
+    // ==========================================
 
-        setData(normalizedData);
+    useEffect(() => {
+
+        const unsubscribe = onSnapshot(
+            auctionRef,
+            { includeMetadataChanges: true },
+
+            snapshot => {
+
+                try {
+
+                    setSyncError("");
+
+                    setIsLive(
+                        !snapshot.metadata.fromCache
+                    );
+
+                    if (snapshot.exists()) {
+
+                        const cloudData = snapshot.data();
+
+                        if (
+                            !cloudData.settings ||
+                            !Array.isArray(cloudData.teams) ||
+                            !Array.isArray(cloudData.players) ||
+                            !Array.isArray(cloudData.transactions) ||
+                            !Number.isSafeInteger(cloudData.version)
+                        ) {
+                            throw new Error(
+                                "Invalid cloud auction data"
+                            );
+                        }
+
+                        setData(
+                            normalizeData({
+                                settings: cloudData.settings,
+                                teams: cloudData.teams,
+                                players: cloudData.players,
+                                transactions: cloudData.transactions
+                            })
+                        );
+
+                        setVersion(cloudData.version);
+                        setDatabaseReady(true);
+
+                    } else {
+
+                        setDatabaseReady(false);
+                        setVersion(null);
+
+                        setData(
+                            normalizeData(
+                                JSON.parse(
+                                    JSON.stringify(initialData)
+                                )
+                            )
+                        );
+                    }
+
+                } catch (error) {
+
+                    setSyncError(error.message);
+                    setDatabaseReady(false);
+                    setIsLive(false);
+
+                } finally {
+
+                    setLoading(false);
+                }
+            },
+
+            error => {
+
+                console.error("Firestore error:", error);
+
+                setSyncError(
+                    error.message || "Unable to connect to Firebase"
+                );
+
+                setIsLive(false);
+                setLoading(false);
+            }
+        );
+
+        return unsubscribe;
+
+    }, []);
+
+    // ==========================================
+    // ADMIN PERMISSION CHECK
+    // ==========================================
+
+    function requireAdmin() {
+
+        if (
+            authLoading ||
+            !isAdmin ||
+            auth.currentUser?.uid !== ADMIN_UID
+        ) {
+            throw new Error(
+                "Access denied. Administrator login required."
+            );
+        }
     }
 
-    // CATEGORY BASE PRICE
+    // ==========================================
+    // PREPARE CLOUD DATA
+    // ==========================================
+
+    function prepareCloudData(newData) {
+
+        const normalized = normalizeData(newData);
+
+        return JSON.parse(
+            JSON.stringify({
+                settings: normalized.settings,
+                teams: normalized.teams,
+                players: normalized.players,
+                transactions: normalized.transactions
+            })
+        );
+    }
+
+    // ==========================================
+    // INITIAL DATABASE CREATION
+    // Used only during explicit admin migration
+    // ==========================================
+
+    async function initializeDatabase(backupData) {
+
+        requireAdmin();
+
+        if (savingRef.current) {
+            throw new Error("Another operation is in progress");
+        }
+
+        if (!backupData) {
+            throw new Error("Select valid initial auction data");
+        }
+
+        const prepared = prepareCloudData(backupData);
+
+        savingRef.current = true;
+        setSaving(true);
+
+        try {
+
+            await runTransaction(db, async transaction => {
+
+                const snapshot = await transaction.get(
+                    auctionRef
+                );
+
+                if (snapshot.exists()) {
+                    throw new Error(
+                        "Database already exists. Initialization blocked."
+                    );
+                }
+
+                transaction.set(auctionRef, {
+                    ...prepared,
+                    version: 1,
+                    updatedAt: serverTimestamp()
+                });
+            });
+
+        } finally {
+
+            savingRef.current = false;
+            setSaving(false);
+        }
+    }
+
+    // ==========================================
+    // SAFE CLOUD UPDATE
+    // ==========================================
+
+    async function updateData(newData) {
+
+        requireAdmin();
+
+        if (!databaseReady || version === null) {
+            throw new Error(
+                "Cloud database has not been initialized"
+            );
+        }
+
+        if (!isLive) {
+            throw new Error(
+                "Live connection unavailable. Check your internet."
+            );
+        }
+
+        if (savingRef.current) {
+            throw new Error(
+                "Another operation is in progress. Please wait."
+            );
+        }
+
+        const prepared = prepareCloudData(newData);
+
+        const expectedVersion = version;
+
+        savingRef.current = true;
+        setSaving(true);
+
+        try {
+
+            await runTransaction(db, async transaction => {
+
+                const snapshot = await transaction.get(
+                    auctionRef
+                );
+
+                if (!snapshot.exists()) {
+                    throw new Error(
+                        "Auction database not found"
+                    );
+                }
+
+                const cloudVersion = snapshot.data().version;
+
+                if (cloudVersion !== expectedVersion) {
+
+                    throw new Error(
+                        "Auction data was updated on another device. " +
+                        "Wait for synchronization and try again."
+                    );
+                }
+
+                transaction.set(auctionRef, {
+                    ...prepared,
+                    version: cloudVersion + 1,
+                    updatedAt: serverTimestamp()
+                });
+            });
+
+        } finally {
+
+            savingRef.current = false;
+            setSaving(false);
+        }
+    }
+
+    // ==========================================
+    // CATEGORY BASE PRICES
+    // ==========================================
 
     function getBasePrice(role) {
 
@@ -41,73 +305,68 @@ export function AuctionProvider({ children }) {
         );
     }
 
-    // LOWEST CATEGORY BASE PRICE
-
     function getLowestBasePrice() {
 
-        return getMinimumBasePrice(data.settings);
+        return getMinimumBasePrice(
+            data.settings
+        );
     }
 
+    // ==========================================
     // ADD PLAYER
+    // ==========================================
 
-    function addPlayer(name, role) {
+    async function addPlayer(name, role) {
+
+        requireAdmin();
 
         if (!name || !name.trim()) {
-
             throw new Error("Enter player name");
         }
 
         if (!roles.includes(role)) {
-
             throw new Error("Select a valid player category");
         }
 
         const newPlayer = {
-
             id: crypto.randomUUID(),
-
             name: name.trim(),
-
             role,
-
             status: "Available"
         };
 
-        updateData({
-
+        await updateData({
             ...data,
-
-            players: [
-                ...data.players,
-                newPlayer
-            ]
+            players: [...data.players, newPlayer]
         });
+
+        return newPlayer;
     }
 
+    // ==========================================
     // EDIT PLAYER
+    // ==========================================
 
-    function editPlayer(playerId, updatedPlayer) {
+    async function editPlayer(playerId, updatedPlayer) {
+
+        requireAdmin();
 
         const player = data.players.find(
             p => p.id === playerId
         );
 
         if (!player) {
-
             throw new Error("Player not found");
         }
 
         const name = updatedPlayer.name?.trim();
-
         const role = updatedPlayer.role;
 
         if (!name) {
-
             throw new Error("Enter player name");
         }
 
         if (!roles.includes(role)) {
-
             throw new Error("Select a valid player category");
         }
 
@@ -115,52 +374,41 @@ export function AuctionProvider({ children }) {
             t => t.playerId === playerId
         );
 
-        // Normal auction purchases must satisfy
-        // the category base price.
-
         if (
             transaction &&
             transaction.type !== "Retained" &&
             role !== player.role &&
             transaction.points < getBasePrice(role)
         ) {
-
             throw new Error(
                 "Sold points are below the new category base price"
             );
         }
 
-        // Retentions can be below category base price.
-
-        updateData({
-
+        await updateData({
             ...data,
 
             players: data.players.map(p =>
-
                 p.id === playerId
-
-                    ? {
-                        ...p,
-                        name,
-                        role
-                    }
-
+                    ? { ...p, name, role }
                     : p
             )
         });
     }
 
+    // ==========================================
     // DELETE PLAYER
+    // ==========================================
 
-    function deletePlayer(playerId) {
+    async function deletePlayer(playerId) {
+
+        requireAdmin();
 
         const player = data.players.find(
             p => p.id === playerId
         );
 
         if (!player) {
-
             throw new Error("Player not found");
         }
 
@@ -173,14 +421,12 @@ export function AuctionProvider({ children }) {
             player.status === "Retained" ||
             transaction
         ) {
-
             throw new Error(
                 "Undo the sale or retention before deleting this player"
             );
         }
 
-        updateData({
-
+        await updateData({
             ...data,
 
             players: data.players.filter(
@@ -189,7 +435,9 @@ export function AuctionProvider({ children }) {
         });
     }
 
+    // ==========================================
     // GET TEAM PLAYERS
+    // ==========================================
 
     function getTeamPlayers(teamId) {
 
@@ -206,18 +454,13 @@ export function AuctionProvider({ children }) {
                 );
 
                 if (!player) {
-
                     return null;
                 }
 
                 return {
-
                     ...player,
-
                     soldPoints: transaction.points,
-
                     transactionId: transaction.id,
-
                     type: transaction.type ?? "Sold"
                 };
             })
@@ -225,15 +468,15 @@ export function AuctionProvider({ children }) {
             .filter(Boolean);
     }
 
-    // GET TOTAL SPENT POINTS
+    // ==========================================
+    // TEAM BUDGET CALCULATIONS
+    // ==========================================
 
     function getSpentPoints(teamId) {
 
-        teamId = Number(teamId);
-
         return data.transactions
 
-            .filter(t => t.teamId === teamId)
+            .filter(t => t.teamId === Number(teamId))
 
             .reduce(
                 (sum, transaction) =>
@@ -242,94 +485,73 @@ export function AuctionProvider({ children }) {
             );
     }
 
-    // GET REMAINING POINTS
-
     function getRemainingPoints(teamId) {
 
-        teamId = Number(teamId);
-
         const team = data.teams.find(
-            t => t.id === teamId
+            t => t.id === Number(teamId)
         );
 
         if (!team) {
-
             return 0;
         }
 
         return team.budget - getSpentPoints(teamId);
     }
 
-    // GET RETAINED PLAYER COUNT
+    // ==========================================
+    // RETENTION CALCULATIONS
+    // ==========================================
 
     function getRetainedCount(teamId) {
 
-        teamId = Number(teamId);
-
         return data.transactions.filter(
-
             t =>
-                t.teamId === teamId &&
+                t.teamId === Number(teamId) &&
                 t.type === "Retained"
-
         ).length;
     }
-
-    // GET REMAINING RETENTION SLOTS
 
     function getRetentionSlots(teamId) {
 
         return Math.max(
-
             0,
-
             MAX_RETENTIONS - getRetainedCount(teamId)
         );
     }
 
-    // MINIMUM REQUIRED PLAYERS
+    // ==========================================
+    // SQUAD CALCULATIONS
+    // ==========================================
 
     function getMinimumRequiredPlayers(teamId) {
 
-        const squadSize =
-            getTeamPlayers(teamId).length;
-
         return Math.max(
-
             0,
-
-            data.settings.minSquadSize - squadSize
+            data.settings.minSquadSize -
+            getTeamPlayers(teamId).length
         );
     }
-
-    // AVAILABLE SQUAD SLOTS
 
     function getAvailableSlots(teamId) {
 
-        const squadSize =
-            getTeamPlayers(teamId).length;
-
         return Math.max(
-
             0,
-
-            data.settings.maxSquadSize - squadSize
+            data.settings.maxSquadSize -
+            getTeamPlayers(teamId).length
         );
     }
-
-    // MINIMUM RESERVED POINTS
 
     function getReservedPoints(teamId) {
 
         return (
-
             getMinimumRequiredPlayers(teamId) *
-
             getLowestBasePrice()
         );
     }
 
-    // VALIDATE MINIMUM SQUAD BUDGET RESERVE
+    // ==========================================
+    // MINIMUM SQUAD RESERVE VALIDATION
+    // ==========================================
 
     function validateTeamReserve(teamId, transactions) {
 
@@ -338,7 +560,6 @@ export function AuctionProvider({ children }) {
         );
 
         if (!team) {
-
             throw new Error("Team not found");
         }
 
@@ -356,14 +577,11 @@ export function AuctionProvider({ children }) {
         const squadSize = teamTransactions.length;
 
         const requiredPlayers = Math.max(
-
             0,
-
             data.settings.minSquadSize - squadSize
         );
 
         const requiredPoints =
-
             requiredPlayers * getLowestBasePrice();
 
         if (remaining < 0) {
@@ -376,17 +594,16 @@ export function AuctionProvider({ children }) {
         if (remaining < requiredPoints) {
 
             throw new Error(
-
                 `${team.name} needs ${requiredPoints} points ` +
-
                 `to complete its minimum squad but would ` +
-
                 `have only ${remaining} points`
             );
         }
     }
 
-    // MAXIMUM NEXT BID
+    // ==========================================
+    // MAXIMUM BID CALCULATION
+    // ==========================================
 
     function getMaxBid(teamId) {
 
@@ -397,7 +614,6 @@ export function AuctionProvider({ children }) {
         );
 
         if (!team) {
-
             return 0;
         }
 
@@ -407,39 +623,32 @@ export function AuctionProvider({ children }) {
         if (
             squadSize >= data.settings.maxSquadSize
         ) {
-
             return 0;
         }
 
         const remaining =
             getRemainingPoints(teamId);
 
-        // Reserve enough points for the remaining
-        // mandatory players after this purchase.
-
         const requiredAfterPurchase = Math.max(
-
             0,
-
             data.settings.minSquadSize -
             squadSize -
             1
         );
 
         const reservedPoints =
-
             requiredAfterPurchase *
             getLowestBasePrice();
 
         return Math.max(
-
             0,
-
             remaining - reservedPoints
         );
     }
 
-    // CHECK WHETHER PLAYER CAN BE PURCHASED
+    // ==========================================
+    // CHECK PURCHASE ELIGIBILITY
+    // ==========================================
 
     function canBuyPlayer(teamId, playerId) {
 
@@ -454,40 +663,38 @@ export function AuctionProvider({ children }) {
         );
 
         if (!team || !player) {
-
             return false;
         }
 
         if (player.status !== "Available") {
-
             return false;
         }
 
         if (!roles.includes(player.role)) {
-
             return false;
         }
 
-        const alreadyAssigned = data.transactions.some(
-            t => t.playerId === playerId
-        );
-
-        if (alreadyAssigned) {
-
+        if (
+            data.transactions.some(
+                t => t.playerId === playerId
+            )
+        ) {
             return false;
         }
 
         if (getAvailableSlots(teamId) === 0) {
-
             return false;
         }
 
-        const basePrice = getBasePrice(player.role);
-
-        return getMaxBid(teamId) >= basePrice;
+        return (
+            getMaxBid(teamId) >=
+            getBasePrice(player.role)
+        );
     }
 
-    // CHECK WHETHER PLAYER CAN BE RETAINED
+    // ==========================================
+    // CHECK RETENTION ELIGIBILITY
+    // ==========================================
 
     function canRetainPlayer(teamId, playerId) {
 
@@ -502,36 +709,30 @@ export function AuctionProvider({ children }) {
         );
 
         if (!team || !player) {
-
             return false;
         }
 
         if (player.status !== "Available") {
-
             return false;
         }
 
         if (!roles.includes(player.role)) {
-
             return false;
         }
 
-        const alreadyAssigned = data.transactions.some(
-            t => t.playerId === playerId
-        );
-
-        if (alreadyAssigned) {
-
+        if (
+            data.transactions.some(
+                t => t.playerId === playerId
+            )
+        ) {
             return false;
         }
 
         if (getRetentionSlots(teamId) === 0) {
-
             return false;
         }
 
         if (getAvailableSlots(teamId) === 0) {
-
             return false;
         }
 
@@ -539,27 +740,25 @@ export function AuctionProvider({ children }) {
             getTeamPlayers(teamId).length;
 
         const requiredAfterRetention = Math.max(
-
             0,
-
             data.settings.minSquadSize -
             squadSize -
             1
         );
 
         const reservedPoints =
-
             requiredAfterRetention *
             getLowestBasePrice();
 
         return (
-
             getRemainingPoints(teamId) >=
             reservedPoints
         );
     }
 
-    // COMMON ALLOCATION VALIDATION
+    // ==========================================
+    // VALIDATE ALLOCATION
+    // ==========================================
 
     function validateAssignment(
         playerId,
@@ -577,12 +776,10 @@ export function AuctionProvider({ children }) {
         );
 
         if (!player) {
-
             throw new Error("Player not found");
         }
 
         if (!team) {
-
             throw new Error("Team not found");
         }
 
@@ -615,7 +812,6 @@ export function AuctionProvider({ children }) {
             type !== "Sold" &&
             type !== "Retained"
         ) {
-
             throw new Error("Invalid allocation type");
         }
 
@@ -629,100 +825,69 @@ export function AuctionProvider({ children }) {
             );
         }
 
-        const squadSize =
-            getTeamPlayers(teamId).length;
-
         if (
-            squadSize >= data.settings.maxSquadSize
+            getTeamPlayers(teamId).length >=
+            data.settings.maxSquadSize
         ) {
 
             throw new Error(
-
-                `${team.name} has reached the maximum ` +
-
-                `squad size of ${data.settings.maxSquadSize}`
+                `${team.name} has reached the maximum squad size`
             );
         }
 
-        // RETENTION VALIDATION
-
-        if (type === "Retained") {
-
-            const retainedCount =
-                getRetainedCount(teamId);
-
-            if (retainedCount >= MAX_RETENTIONS) {
-
-                throw new Error(
-
-                    `${team.name} can retain only ` +
-
-                    `${MAX_RETENTIONS} players`
-                );
-            }
-        }
-
-        // NORMAL SALE VALIDATION
-
-        if (type === "Sold") {
-
-            const basePrice =
-                getBasePrice(player.role);
-
-            if (points < basePrice) {
-
-                throw new Error(
-
-                    `Minimum base price for ` +
-
-                    `${player.role} is ${basePrice} points`
-                );
-            }
-        }
-
-        // BUDGET VALIDATION
-
-        const remaining =
-            getRemainingPoints(teamId);
-
-        if (points > remaining) {
+        if (
+            type === "Retained" &&
+            getRetainedCount(teamId) >= MAX_RETENTIONS
+        ) {
 
             throw new Error(
+                `${team.name} can retain only ` +
+                `${MAX_RETENTIONS} players`
+            );
+        }
 
+        if (
+            type === "Sold" &&
+            points < getBasePrice(player.role)
+        ) {
+
+            throw new Error(
+                `Minimum base price for ${player.role} ` +
+                `is ${getBasePrice(player.role)} points`
+            );
+        }
+
+        if (points > getRemainingPoints(teamId)) {
+
+            throw new Error(
                 `${team.name} has only ` +
-
-                `${remaining} remaining points`
+                `${getRemainingPoints(teamId)} remaining points`
             );
         }
 
-        // MINIMUM SQUAD RESERVE VALIDATION
-
-        const maxBid = getMaxBid(teamId);
-
-        if (points > maxBid) {
+        if (points > getMaxBid(teamId)) {
 
             throw new Error(
-
-                `Maximum allowed points for ` +
-
-                `${team.name} is ${maxBid}`
+                `Maximum allowed points for ${team.name} ` +
+                `is ${getMaxBid(teamId)}`
             );
         }
 
-        return {
-            player,
-            team
-        };
+        return { player, team };
     }
 
+    // ==========================================
     // COMMON PLAYER ALLOCATION
+    // ==========================================
 
-    function assignPlayer(
+    async function assignPlayer(
         playerId,
         teamId,
         points,
         type
     ) {
+
+        requireAdmin();
 
         if (
             points === "" ||
@@ -733,72 +898,46 @@ export function AuctionProvider({ children }) {
                 !points.trim()
             )
         ) {
-
             throw new Error("Enter allocation points");
         }
 
         teamId = Number(teamId);
-
         points = Number(points);
 
         validateAssignment(
-
             playerId,
-
             teamId,
-
             points,
-
             type
         );
 
         const transaction = {
-
             id: crypto.randomUUID(),
-
             playerId,
-
             teamId,
-
             points,
-
             type,
-
             date: new Date().toISOString()
         };
 
         const updatedTransactions = [
-
             ...data.transactions,
-
             transaction
         ];
 
-        // Protect minimum squad reserve,
-        // including zero-point direct retentions.
-
         validateTeamReserve(
-
             teamId,
-
             updatedTransactions
         );
 
-        updateData({
-
+        await updateData({
             ...data,
 
             transactions: updatedTransactions,
 
             players: data.players.map(player =>
-
                 player.id === playerId
-
-                    ? {
-                        ...player,
-                        status: type
-                    }
-
+                    ? { ...player, status: type }
                     : player
             )
         });
@@ -806,51 +945,55 @@ export function AuctionProvider({ children }) {
         return transaction;
     }
 
-    // NORMAL AUCTION SALE
+    // ==========================================
+    // SELL PLAYER
+    // ==========================================
 
-    function sellPlayer(playerId, teamId, points) {
+    async function sellPlayer(
+        playerId,
+        teamId,
+        points
+    ) {
 
         return assignPlayer(
-
             playerId,
-
             teamId,
-
             points,
-
             "Sold"
         );
     }
 
+    // ==========================================
     // RETAIN PLAYER
-    // 0 points = Direct Retention
-    // Above 0 points = Paid Retention
+    // 0 = Direct Retention
+    // Above 0 = Paid Retention
+    // ==========================================
 
-    function retainPlayer(
+    async function retainPlayer(
         playerId,
         teamId,
         points = 0
     ) {
 
         return assignPlayer(
-
             playerId,
-
             teamId,
-
             points,
-
             "Retained"
         );
     }
 
+    // ==========================================
     // EDIT SALE OR RETENTION
+    // ==========================================
 
-    function editSale(
+    async function editSale(
         transactionId,
         newTeamId,
         newPoints
     ) {
+
+        requireAdmin();
 
         if (
             newPoints === "" ||
@@ -861,12 +1004,10 @@ export function AuctionProvider({ children }) {
                 !newPoints.trim()
             )
         ) {
-
             throw new Error("Enter valid points");
         }
 
         newTeamId = Number(newTeamId);
-
         newPoints = Number(newPoints);
 
         const transaction = data.transactions.find(
@@ -874,7 +1015,6 @@ export function AuctionProvider({ children }) {
         );
 
         if (!transaction) {
-
             throw new Error("Transaction not found");
         }
 
@@ -883,7 +1023,6 @@ export function AuctionProvider({ children }) {
         );
 
         if (!player) {
-
             throw new Error("Player not found");
         }
 
@@ -892,7 +1031,6 @@ export function AuctionProvider({ children }) {
         );
 
         if (!newTeam) {
-
             throw new Error("Team not found");
         }
 
@@ -910,142 +1048,99 @@ export function AuctionProvider({ children }) {
 
         const isRetained = type === "Retained";
 
-        // Base price applies only to normal sales.
+        if (
+            !isRetained &&
+            newPoints < getBasePrice(player.role)
+        ) {
 
-        if (!isRetained) {
-
-            const basePrice =
-                getBasePrice(player.role);
-
-            if (newPoints < basePrice) {
-
-                throw new Error(
-
-                    `Minimum base price is ` +
-
-                    `${basePrice} points`
-                );
-            }
+            throw new Error(
+                `Minimum base price is ` +
+                `${getBasePrice(player.role)} points`
+            );
         }
-
-        // Temporarily exclude the current transaction.
 
         const otherTransactions =
             data.transactions.filter(
-
                 t => t.id !== transactionId
             );
 
         const newTeamTransactions =
             otherTransactions.filter(
-
                 t => t.teamId === newTeamId
             );
 
-        const newSquadSize =
-            newTeamTransactions.length + 1;
-
-        // MAXIMUM SQUAD SIZE
-
         if (
-            newSquadSize >
+            newTeamTransactions.length + 1 >
             data.settings.maxSquadSize
         ) {
 
             throw new Error(
-
-                `${newTeam.name} has reached its ` +
-
-                `maximum squad size`
+                `${newTeam.name} has reached its maximum squad size`
             );
         }
-
-        // MAXIMUM RETENTION LIMIT
 
         if (isRetained) {
 
             const retainedCount =
                 newTeamTransactions.filter(
-
                     t => t.type === "Retained"
-
                 ).length;
 
             if (retainedCount >= MAX_RETENTIONS) {
 
                 throw new Error(
-
                     `${newTeam.name} already has ` +
-
                     `${MAX_RETENTIONS} retained players`
                 );
             }
         }
 
-        // UPDATED TRANSACTION
-
         const updatedTransactions =
-            data.transactions.map(transaction =>
-
-                transaction.id === transactionId
+            data.transactions.map(t =>
+                t.id === transactionId
 
                     ? {
-
-                        ...transaction,
-
+                        ...t,
                         teamId: newTeamId,
-
                         points: newPoints,
-
                         type
                     }
 
-                    : transaction
+                    : t
             );
 
-        // Validate receiving team's budget and reserve.
-
         validateTeamReserve(
-
             newTeamId,
-
             updatedTransactions
         );
-
-        // If the player is transferred, protect
-        // the original team's minimum squad reserve.
 
         if (transaction.teamId !== newTeamId) {
 
             validateTeamReserve(
-
                 transaction.teamId,
-
                 updatedTransactions
             );
         }
 
-        // Save only after all validations pass.
-
-        updateData({
-
+        await updateData({
             ...data,
-
             transactions: updatedTransactions
         });
     }
 
+    // ==========================================
     // UNDO SALE OR RETENTION
-    // FINAL SAFETY CORRECTION INCLUDED
+    // ==========================================
 
-    function undoSale(transactionId) {
+    async function undoSale(transactionId) {
+
+        requireAdmin();
 
         const transaction = data.transactions.find(
             t => t.id === transactionId
         );
 
         if (!transaction) {
-
             throw new Error("Transaction not found");
         }
 
@@ -1054,43 +1149,29 @@ export function AuctionProvider({ children }) {
         );
 
         if (!team) {
-
             throw new Error("Team not found");
         }
 
         const remainingTransactions =
             data.transactions.filter(
-
                 t => t.id !== transactionId
             );
 
-        // Protect the team's remaining budget
-        // after removing the player.
-
         validateTeamReserve(
-
             team.id,
-
             remainingTransactions
         );
 
-        // Removing the transaction automatically
-        // refunds the allocated points.
-
-        updateData({
-
+        await updateData({
             ...data,
 
             transactions: remainingTransactions,
 
             players: data.players.map(player =>
-
                 player.id === transaction.playerId
 
                     ? {
-
                         ...player,
-
                         status: "Available"
                     }
 
@@ -1099,23 +1180,25 @@ export function AuctionProvider({ children }) {
         });
     }
 
+    // ==========================================
     // MARK PLAYER UNSOLD
+    // ==========================================
 
-    function markUnsold(playerId) {
+    async function markUnsold(playerId) {
+
+        requireAdmin();
 
         const player = data.players.find(
             p => p.id === playerId
         );
 
         if (!player) {
-
             throw new Error("Player not found");
         }
 
         if (player.status !== "Available") {
 
             throw new Error(
-
                 "Only available players can be marked unsold"
             );
         }
@@ -1125,24 +1208,17 @@ export function AuctionProvider({ children }) {
                 t => t.playerId === playerId
             )
         ) {
-
-            throw new Error(
-                "Player is already allocated"
-            );
+            throw new Error("Player is already allocated");
         }
 
-        updateData({
-
+        await updateData({
             ...data,
 
             players: data.players.map(player =>
-
                 player.id === playerId
 
                     ? {
-
                         ...player,
-
                         status: "Unsold"
                     }
 
@@ -1151,23 +1227,25 @@ export function AuctionProvider({ children }) {
         });
     }
 
-    // MAKE INDIVIDUAL UNSOLD PLAYER AVAILABLE
+    // ==========================================
+    // MAKE UNSOLD PLAYER AVAILABLE
+    // ==========================================
 
-    function makeAvailable(playerId) {
+    async function makeAvailable(playerId) {
+
+        requireAdmin();
 
         const player = data.players.find(
             p => p.id === playerId
         );
 
         if (!player) {
-
             throw new Error("Player not found");
         }
 
         if (player.status !== "Unsold") {
 
             throw new Error(
-
                 "Only unsold players can be re-auctioned"
             );
         }
@@ -1177,24 +1255,17 @@ export function AuctionProvider({ children }) {
                 t => t.playerId === playerId
             )
         ) {
-
-            throw new Error(
-                "Player is already allocated"
-            );
+            throw new Error("Player is already allocated");
         }
 
-        updateData({
-
+        await updateData({
             ...data,
 
             players: data.players.map(player =>
-
                 player.id === playerId
 
                     ? {
-
                         ...player,
-
                         status: "Available"
                     }
 
@@ -1203,19 +1274,21 @@ export function AuctionProvider({ children }) {
         });
     }
 
+    // ==========================================
     // RE-AUCTION ALL UNSOLD PLAYERS
+    // ==========================================
 
-    function reAuctionAll() {
+    async function reAuctionAll() {
+
+        requireAdmin();
 
         const assignedIds = new Set(
-
             data.transactions.map(
                 t => t.playerId
             )
         );
 
-        updateData({
-
+        await updateData({
             ...data,
 
             players: data.players.map(player =>
@@ -1224,9 +1297,7 @@ export function AuctionProvider({ children }) {
                 !assignedIds.has(player.id)
 
                     ? {
-
                         ...player,
-
                         status: "Available"
                     }
 
@@ -1235,70 +1306,61 @@ export function AuctionProvider({ children }) {
         });
     }
 
+    // ==========================================
     // CONTEXT VALUES
+    // ==========================================
 
     const value = {
 
+        // DATA
         data,
-
         updateData,
 
+        // FIREBASE STATUS
+        loading,
+        saving,
+        syncError,
+        databaseReady,
+        isLive,
+        version,
+        initializeDatabase,
+
+        // ADMIN PERMISSIONS
+        isAdmin,
+
         // PLAYER MANAGEMENT
-
         addPlayer,
-
         editPlayer,
-
         deletePlayer,
 
         // CATEGORY PRICES
-
         getBasePrice,
-
         getLowestBasePrice,
 
         // TEAM MANAGEMENT
-
         getTeamPlayers,
-
         getSpentPoints,
-
         getRemainingPoints,
-
         getMaxBid,
-
         getMinimumRequiredPlayers,
-
         getAvailableSlots,
-
         getReservedPoints,
 
         // RETENTION MANAGEMENT
-
         getRetainedCount,
-
         getRetentionSlots,
-
         canRetainPlayer,
-
         retainPlayer,
 
         // AUCTION MANAGEMENT
-
         canBuyPlayer,
-
         sellPlayer,
-
         editSale,
-
         undoSale,
 
         // UNSOLD MANAGEMENT
-
         markUnsold,
-
         makeAvailable,
-
         reAuctionAll
     };
 
@@ -1312,7 +1374,9 @@ export function AuctionProvider({ children }) {
     );
 }
 
+// ==========================================
 // CUSTOM HOOK
+// ==========================================
 
 export function useAuction() {
 
@@ -1321,7 +1385,6 @@ export function useAuction() {
     if (!context) {
 
         throw new Error(
-
             "useAuction must be used inside AuctionProvider"
         );
     }
