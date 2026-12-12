@@ -1,14 +1,12 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 
 import {
   NavLink,
   Link,
-  useNavigate,
-  useLocation
+  useNavigate
 } from "react-router-dom";
 
 import { useAuth } from "../context/AuthContext";
-
 import { useAuction } from "../context/AuctionContext";
 
 import {
@@ -22,8 +20,6 @@ import {
   ShieldCheck,
   LogIn,
   LogOut,
-  Menu,
-  X,
   Radio,
   WifiOff,
   Database,
@@ -95,6 +91,7 @@ function ConnectionStatus() {
     description = "Connected to the live auction database";
     Icon = Radio;
     color = "text-green-400";
+
   }
 
   return (
@@ -130,6 +127,7 @@ function ConnectionStatus() {
     </div>
 
   );
+
 }
 
 // ==========================================
@@ -144,25 +142,11 @@ export default function Navbar() {
     logout
   } = useAuth();
 
-  const {
-    saving
-  } = useAuction();
+  const { saving } = useAuction();
 
   const navigate = useNavigate();
 
-  const location = useLocation();
-
-  const [menuOpen, setMenuOpen] = useState(false);
-
   const [loggingOut, setLoggingOut] = useState(false);
-
-  // CLOSE MOBILE MENU AFTER NAVIGATION
-
-  useEffect(() => {
-
-    setMenuOpen(false);
-
-  }, [location.pathname]);
 
   // ==========================================
   // NAVIGATION LINKS
@@ -213,6 +197,7 @@ export default function Navbar() {
       icon: Settings
 
     });
+
   }
 
   // ==========================================
@@ -229,8 +214,6 @@ export default function Navbar() {
 
       await logout();
 
-      setMenuOpen(false);
-
       navigate("/", { replace: true });
 
     } catch (error) {
@@ -242,7 +225,9 @@ export default function Navbar() {
     } finally {
 
       setLoggingOut(false);
+
     }
+
   }
 
   // ==========================================
@@ -257,13 +242,12 @@ export default function Navbar() {
 
         {/* MAIN NAVIGATION */}
 
-        <div className="flex items-center justify-between min-h-20 gap-3">
+        <div className="flex items-center justify-between min-h-16 xl:min-h-20 gap-3">
 
           {/* SPL BRANDING */}
 
           <Link
             to="/"
-            onClick={() => setMenuOpen(false)}
             className="flex items-center gap-2 sm:gap-3 shrink-0"
           >
 
@@ -294,9 +278,14 @@ export default function Navbar() {
 
           </Link>
 
-          {/* DESKTOP NAVIGATION */}
+          {/* ==========================================
+              DESKTOP NAVIGATION
+          ========================================== */}
 
-          <nav className="hidden xl:flex items-center gap-1">
+          <nav
+            aria-label="Desktop navigation"
+            className="hidden xl:flex items-center gap-1"
+          >
 
             {links.map(({ to, label, icon: Icon }) => (
 
@@ -405,28 +394,158 @@ export default function Navbar() {
 
           </div>
 
-          {/* MOBILE MENU BUTTON */}
-
-          <button
-            type="button"
-            onClick={() => setMenuOpen(previous => !previous)}
-            aria-label={menuOpen ? "Close menu" : "Open menu"}
-            aria-expanded={menuOpen}
-            aria-controls="mobile-navigation"
-            className="xl:hidden p-2 rounded-lg bg-slate-800 text-white shrink-0"
-          >
-
-            {menuOpen
-
-              ? <X size={24} />
-
-              : <Menu size={24} />
-
-            }
-
-          </button>
-
         </div>
+
+        {/* ==========================================
+            MOBILE NAVIGATION - ALWAYS VISIBLE
+        ========================================== */}
+
+        <nav
+          aria-label="Mobile navigation"
+          className={`xl:hidden grid gap-1.5 py-2 border-t border-slate-800/70 ${
+            isAdmin && !authLoading
+
+              ? "grid-cols-4 sm:grid-cols-8"
+
+              : "grid-cols-3 sm:grid-cols-6"
+          }`}
+        >
+
+          {links.map(({ to, label, icon: Icon }) => (
+
+            <NavLink
+              key={to}
+              to={to}
+              end={to === "/"}
+              className={({ isActive }) =>
+                `min-w-0 min-h-14 flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg border text-[10px] sm:text-xs font-semibold transition-all ${
+                  isActive
+
+                    ? "bg-yellow-500/15 border-yellow-500/40 text-yellow-400"
+
+                    : "bg-slate-900/70 border-slate-800 text-slate-400 hover:bg-slate-800 hover:text-white"
+                }`
+              }
+            >
+
+              <Icon size={19} className="shrink-0" />
+
+              <span className="text-center leading-tight">
+
+                {label}
+
+              </span>
+
+            </NavLink>
+
+          ))}
+
+          {/* MOBILE AUTHENTICATION */}
+
+          {authLoading ? (
+
+            <div className="min-h-14 flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg bg-slate-900/70 border border-slate-800 text-slate-400 text-[10px] sm:text-xs">
+
+              <LoaderCircle
+                size={19}
+                className="animate-spin"
+              />
+
+              <span>Verifying</span>
+
+            </div>
+
+          ) : isAdmin ? (
+
+            <>
+
+              {/* ADMIN PROFILE */}
+
+              <NavLink
+                to="/admin"
+                className={({ isActive }) =>
+                  `min-h-14 flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg border text-[10px] sm:text-xs font-semibold transition ${
+                    isActive
+
+                      ? "bg-green-500/20 border-green-500/50 text-green-300"
+
+                      : "bg-green-500/5 border-green-500/20 text-green-400 hover:bg-green-500/10"
+                  }`
+                }
+              >
+
+                <ShieldCheck size={19} />
+
+                <span>Admin</span>
+
+              </NavLink>
+
+              {/* LOGOUT */}
+
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut || saving}
+                title={
+                  saving
+                    ? "Wait until saving is completed"
+                    : "Logout"
+                }
+                className="min-h-14 flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg border border-red-500/20 bg-red-500/5 text-red-400 text-[10px] sm:text-xs font-semibold hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed transition"
+              >
+
+                {loggingOut ? (
+
+                  <LoaderCircle
+                    size={19}
+                    className="animate-spin"
+                  />
+
+                ) : (
+
+                  <LogOut size={19} />
+
+                )}
+
+                <span className="text-center leading-tight">
+
+                  {loggingOut
+
+                    ? "Logging out"
+
+                    : saving
+
+                      ? "Saving..."
+
+                      : "Logout"
+                  }
+
+                </span>
+
+              </button>
+
+            </>
+
+          ) : (
+
+            <NavLink
+              to="/admin"
+              className="min-h-14 flex flex-col items-center justify-center gap-1 px-1 py-2 rounded-lg bg-yellow-500 text-slate-950 text-[10px] sm:text-xs font-bold hover:bg-yellow-400 transition"
+            >
+
+              <LogIn size={19} />
+
+              <span className="text-center leading-tight">
+
+                Admin Login
+
+              </span>
+
+            </NavLink>
+
+          )}
+
+        </nav>
 
         {/* ==========================================
             GLOBAL FIREBASE STATUS BAR
@@ -485,137 +604,10 @@ export default function Navbar() {
 
         </div>
 
-        {/* ==========================================
-            MOBILE NAVIGATION
-        ========================================== */}
-
-        {menuOpen && (
-
-          <nav
-            id="mobile-navigation"
-            className="xl:hidden border-t border-slate-800 py-4 space-y-2 max-h-[70vh] overflow-y-auto"
-          >
-
-            {links.map(({ to, label, icon: Icon }) => (
-
-              <NavLink
-                key={to}
-                to={to}
-                end={to === "/"}
-                onClick={() => setMenuOpen(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-4 py-3 rounded-lg transition ${
-                    isActive
-
-                      ? "bg-yellow-500/10 text-yellow-400"
-
-                      : "text-slate-300 hover:bg-slate-800"
-                  }`
-                }
-              >
-
-                <Icon size={20} />
-
-                {label}
-
-              </NavLink>
-
-            ))}
-
-            {/* MOBILE AUTHENTICATION */}
-
-            <div className="border-t border-slate-800 pt-3">
-
-              {authLoading ? (
-
-                <div className="flex items-center gap-3 text-slate-400 px-4 py-3">
-
-                  <LoaderCircle
-                    size={20}
-                    className="animate-spin"
-                  />
-
-                  Verifying Access
-
-                </div>
-
-              ) : isAdmin ? (
-
-                <>
-
-                  <Link
-                    to="/admin"
-                    onClick={() => setMenuOpen(false)}
-                    className="flex items-center gap-3 text-green-400 px-4 py-3"
-                  >
-
-                    <ShieldCheck size={20} />
-
-                    Administrator Verified
-
-                  </Link>
-
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    disabled={loggingOut || saving}
-                    className="w-full flex items-center gap-3 text-red-400 px-4 py-3 rounded-lg hover:bg-red-500/10 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-
-                    {loggingOut ? (
-
-                      <LoaderCircle
-                        size={20}
-                        className="animate-spin"
-                      />
-
-                    ) : (
-
-                      <LogOut size={20} />
-
-                    )}
-
-                    {loggingOut
-
-                      ? "Logging out..."
-
-                      : saving
-
-                        ? "Saving changes..."
-
-                        : "Logout"
-
-                    }
-
-                  </button>
-
-                </>
-
-              ) : (
-
-                <Link
-                  to="/admin"
-                  onClick={() => setMenuOpen(false)}
-                  className="flex items-center justify-center gap-2 bg-yellow-500 text-slate-950 font-bold px-4 py-3 rounded-lg"
-                >
-
-                  <LogIn size={20} />
-
-                  Admin Login
-
-                </Link>
-
-              )}
-
-            </div>
-
-          </nav>
-
-        )}
-
       </div>
 
     </header>
 
   );
+
 }
