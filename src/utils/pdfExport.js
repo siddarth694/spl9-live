@@ -12,12 +12,12 @@ const COLORS = {
     purple: [126, 34, 206],
     green: [22, 163, 74],
     blue: [37, 99, 235],
+    red: [220, 38, 38],
     gray: [100, 116, 139],
     white: [255, 255, 255]
 };
 
 function formatPoints(points) {
-
     return Number(points).toLocaleString("en-IN");
 }
 
@@ -265,24 +265,6 @@ function createTable(
     return doc.lastAutoTable.finalY + 9;
 }
 
-// ALLOCATION TYPE
-
-function getAllocationType(transaction) {
-
-    if (!transaction) {
-        return "-";
-    }
-
-    if (transaction.type === "Retained") {
-
-        return transaction.points === 0
-            ? "Direct Retention"
-            : "Paid Retention";
-    }
-
-    return "Auction Sale";
-}
-
 // TEAM DETAILS
 
 function getTeamDetails(data, team) {
@@ -371,208 +353,452 @@ function getTeamDetails(data, team) {
     };
 }
 
+// FIT TEXT INSIDE A CELL WITHOUT CUTTING NAMES
+
+function drawFittedText(
+    doc,
+    text,
+    x,
+    y,
+    maxWidth,
+    fontSize,
+    align = "left"
+) {
+
+    const value = String(text ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    if (!value) {
+        return;
+    }
+
+    doc.setFontSize(fontSize);
+
+    const textWidth = doc.getTextWidth(value);
+
+    if (textWidth > maxWidth) {
+
+        const fittedSize =
+            fontSize * (maxWidth / textWidth) * 0.98;
+
+        doc.setFontSize(fittedSize);
+    }
+
+    doc.text(
+        value,
+        x,
+        y,
+        {
+            align,
+            baseline: "middle"
+        }
+    );
+}
+
 // REGISTERED PLAYERS PDF
+// SINGLE PAGE - FOUR CATEGORY COLUMNS
 
 export function downloadPlayersPDF(data) {
 
-    const doc = createDocument(
-        "Registered Players Report"
-    );
+    const doc = new jsPDF({
+        orientation: "landscape",
+        unit: "mm",
+        format: "a4"
+    });
+
+    const width = doc.internal.pageSize.getWidth();
+
+    const height = doc.internal.pageSize.getHeight();
 
     const totalPlayers = data.players.length;
 
-    const available = data.players.filter(
-        p => p.status === "Available"
-    ).length;
+    const margin = 10;
 
-    const sold = data.players.filter(
-        p => p.status === "Sold"
-    ).length;
+    const tableWidth = width - margin * 2;
 
-    const retained = data.players.filter(
-        p => p.status === "Retained"
-    ).length;
+    const columnWidth = tableWidth / 4;
 
-    const unsold = data.players.filter(
-        p => p.status === "Unsold"
-    ).length;
+    // CATEGORY WISE PLAYERS
 
-    const directRetentions = data.transactions.filter(
-        t => t.type === "Retained" && t.points === 0
-    ).length;
-
-    const paidRetentions = data.transactions.filter(
-        t => t.type === "Retained" && t.points > 0
-    ).length;
-
-    let y = 46;
-
-    y = addSectionTitle(
-        doc,
-        "Player Registration Summary",
-        y,
-        COLORS.dark
+    const allRounders = data.players.filter(
+        p => p.role === "All Rounder"
     );
 
-    y = createTable(
-
-        doc,
-
-        ["Description", "Count"],
-
-        [
-            ["Total Registered Players", totalPlayers],
-            ["Available Players", available],
-            ["Sold Players", sold],
-            ["Retained Players", retained],
-            ["Unsold Players", unsold],
-            ["Direct Retentions", directRetentions],
-            ["Paid Retentions", paidRetentions],
-            ["Total Allocated Players", sold + retained]
-        ],
-
-        y
+    const batsmen = data.players.filter(
+        p => p.role === "Batsman"
     );
 
-    // CATEGORY SUMMARY
+    const bowlers = data.players.filter(
+        p => p.role === "Bowler"
+    );
 
-    y = addSectionTitle(
-        doc,
-        "Category Summary",
-        y,
-        COLORS.blue
+    const nextGen = data.players.filter(
+        p => p.role === "Next Gen"
     );
 
     const categories = [
-        ...new Set([
-            ...roles,
-            ...data.players.map(p => p.role)
-        ])
+
+        {
+            label: "ALL ROUNDERS",
+            displayName: "All Rounders",
+            players: allRounders,
+            color: COLORS.purple
+        },
+
+        {
+            label: "BATSMEN",
+            displayName: "Batsmen",
+            players: batsmen,
+            color: COLORS.blue
+        },
+
+        {
+            label: "BOWLERS",
+            displayName: "Bowlers",
+            players: bowlers,
+            color: COLORS.red
+        },
+
+        {
+            label: "NEXT GEN",
+            displayName: "Next Gen",
+            players: nextGen,
+            color: COLORS.green
+        }
     ];
 
-    const categoryRows = categories.map(role => {
+    // COMPACT PDF HEADER
 
-        const players = data.players.filter(
-            p => p.role === role
+    doc.setFillColor(...COLORS.dark);
+
+    doc.rect(
+        0,
+        0,
+        width,
+        28,
+        "F"
+    );
+
+    doc.setFont("helvetica", "bold");
+
+    doc.setFontSize(21);
+
+    doc.setTextColor(...COLORS.yellow);
+
+    doc.text(
+        "SPL SEASON 9",
+        width / 2,
+        10,
+        { align: "center" }
+    );
+
+    doc.setFontSize(11);
+
+    doc.setTextColor(...COLORS.white);
+
+    doc.text(
+        "Suraiahpalli Premier League",
+        width / 2,
+        17,
+        { align: "center" }
+    );
+
+    doc.setFont("helvetica", "normal");
+
+    doc.setFontSize(9);
+
+    doc.text(
+        "Registered Players List",
+        width / 2,
+        24,
+        { align: "center" }
+    );
+
+    // TOTAL REGISTERED PLAYERS
+
+    doc.setFont("helvetica", "bold");
+
+    doc.setFontSize(13);
+
+    doc.setTextColor(...COLORS.dark);
+
+    doc.text(
+        `Total Registered Players: ${totalPlayers}`,
+        width / 2,
+        35,
+        { align: "center" }
+    );
+
+    // CATEGORY COUNT CARDS
+
+    const cardGap = 3;
+
+    const cardWidth =
+        (tableWidth - cardGap * 3) / 4;
+
+    const cardY = 39;
+
+    const cardHeight = 14;
+
+    categories.forEach((category, index) => {
+
+        const x =
+            margin + index * (cardWidth + cardGap);
+
+        doc.setFillColor(248, 250, 252);
+
+        doc.setDrawColor(203, 213, 225);
+
+        doc.setLineWidth(0.2);
+
+        doc.roundedRect(
+            x,
+            cardY,
+            cardWidth,
+            cardHeight,
+            1.5,
+            1.5,
+            "FD"
         );
 
-        return [
+        doc.setFont("helvetica", "bold");
 
-            role,
+        doc.setFontSize(13);
 
-            players.length,
+        doc.setTextColor(...category.color);
 
-            players.filter(
-                p => p.status === "Available"
-            ).length,
+        doc.text(
+            String(category.players.length),
+            x + cardWidth / 2,
+            cardY + 5.5,
+            { align: "center" }
+        );
 
-            players.filter(
-                p => p.status === "Sold"
-            ).length,
+        doc.setFontSize(8);
 
-            players.filter(
-                p => p.status === "Retained"
-            ).length,
+        doc.setTextColor(...COLORS.dark);
 
-            players.filter(
-                p => p.status === "Unsold"
-            ).length
-        ];
+        doc.text(
+            category.displayName,
+            x + cardWidth / 2,
+            cardY + 11,
+            { align: "center" }
+        );
     });
 
-    y = createTable(
+    // CHECK UNRECOGNIZED PLAYER CATEGORIES
 
-        doc,
+    const recognizedRoles = [
+        "All Rounder",
+        "Batsman",
+        "Bowler",
+        "Next Gen"
+    ];
 
-        [
-            "Category",
-            "Total",
-            "Available",
-            "Sold",
-            "Retained",
-            "Unsold"
-        ],
-
-        categoryRows,
-
-        y,
-
-        COLORS.blue
+    const otherPlayers = data.players.filter(
+        player => !recognizedRoles.includes(player.role)
     );
 
-    // COMPLETE PLAYER LIST
+    let tableStartY = 57;
 
-    y = addSectionTitle(
-        doc,
-        "Complete Registered Players List",
-        y,
-        COLORS.dark
+    if (otherPlayers.length > 0) {
+
+        doc.setFont("helvetica", "normal");
+
+        doc.setFontSize(7);
+
+        doc.setTextColor(...COLORS.red);
+
+        doc.text(
+            `${otherPlayers.length} players have unrecognized categories and are not included in the table.`,
+            margin,
+            57
+        );
+
+        tableStartY = 61;
+    }
+
+    // FIND MAXIMUM CATEGORY SIZE
+
+    const maxRows = Math.max(
+        allRounders.length,
+        batsmen.length,
+        bowlers.length,
+        nextGen.length,
+        1
     );
 
-    const playerRows = data.players.map(
-        (player, index) => {
+    // SINGLE PAGE HEIGHT CALCULATION
 
-            const transaction = data.transactions.find(
-                t => t.playerId === player.id
-            );
+    const tableHeaderHeight = 7;
 
-            const team = data.teams.find(
-                t => t.id === transaction?.teamId
-            );
+    const footerSpace = 22;
 
-            return [
+    const tableBottom = height - footerSpace;
 
-                index + 1,
+    const availableBodyHeight =
+        tableBottom -
+        tableStartY -
+        tableHeaderHeight;
 
-                player.name,
+    // DYNAMIC ROW HEIGHT
 
-                player.role,
+    const rowHeight = Math.min(
+        7,
+        availableBodyHeight / maxRows
+    );
 
-                player.status,
+    // DYNAMIC FONT SIZE
 
-                team?.name ?? "-",
+    const fontSize = Math.min(
+        10,
+        rowHeight * 2
+    );
 
-                getAllocationType(transaction),
+    const actualTableHeight =
+        tableHeaderHeight + maxRows * rowHeight;
 
-                transaction
-                    ? formatPoints(transaction.points)
-                    : "-"
-            ];
+    // DRAW TABLE HEADERS
+
+    categories.forEach((category, index) => {
+
+        const x = margin + index * columnWidth;
+
+        doc.setFillColor(...COLORS.dark);
+
+        doc.setDrawColor(203, 213, 225);
+
+        doc.setLineWidth(0.15);
+
+        doc.rect(
+            x,
+            tableStartY,
+            columnWidth,
+            tableHeaderHeight,
+            "FD"
+        );
+
+        doc.setFont("helvetica", "bold");
+
+        doc.setTextColor(...COLORS.white);
+
+        drawFittedText(
+            doc,
+            category.label,
+            x + columnWidth / 2,
+            tableStartY + tableHeaderHeight / 2,
+            columnWidth - 4,
+            10,
+            "center"
+        );
+    });
+
+    // DRAW PLAYER ROWS MANUALLY
+    // THIS PREVENTS AUTOMATIC PAGE BREAKS
+
+    const bodyStartY =
+        tableStartY + tableHeaderHeight;
+
+    for (let row = 0; row < maxRows; row++) {
+
+        const y =
+            bodyStartY + row * rowHeight;
+
+        // ALTERNATE ROW BACKGROUND
+
+        if (row % 2 === 0) {
+
+            doc.setFillColor(248, 250, 252);
+
+        } else {
+
+            doc.setFillColor(255, 255, 255);
         }
+
+        doc.rect(
+            margin,
+            y,
+            tableWidth,
+            rowHeight,
+            "F"
+        );
+
+        // DRAW PLAYER NAMES
+
+        categories.forEach((category, col) => {
+
+            const x =
+                margin + col * columnWidth;
+
+            const player = category.players[row];
+
+            const name = player?.name ?? "";
+
+            doc.setFont("helvetica", "normal");
+
+            doc.setTextColor(...COLORS.dark);
+
+            drawFittedText(
+                doc,
+                name,
+                x + 2,
+                y + rowHeight / 2,
+                columnWidth - 4,
+                fontSize
+            );
+        });
+
+        // HORIZONTAL GRID LINE
+
+        doc.setDrawColor(203, 213, 225);
+
+        doc.setLineWidth(0.12);
+
+        doc.line(
+            margin,
+            y + rowHeight,
+            width - margin,
+            y + rowHeight
+        );
+    }
+
+    // DRAW VERTICAL GRID LINES
+
+    for (let col = 0; col <= 4; col++) {
+
+        const x = margin + col * columnWidth;
+
+        doc.setDrawColor(203, 213, 225);
+
+        doc.setLineWidth(0.15);
+
+        doc.line(
+            x,
+            tableStartY,
+            x,
+            tableStartY + actualTableHeight
+        );
+    }
+
+    // OUTER TABLE BORDER
+
+    doc.setDrawColor(148, 163, 184);
+
+    doc.setLineWidth(0.2);
+
+    doc.rect(
+        margin,
+        tableStartY,
+        tableWidth,
+        actualTableHeight
     );
 
-    createTable(
-
-        doc,
-
-        [
-            "S.No",
-            "Player Name",
-            "Category",
-            "Status",
-            "Team",
-            "Type",
-            "Points"
-        ],
-
-        playerRows.length
-            ? playerRows
-            : [
-                [
-                    "-",
-                    "No registered players",
-                    "-",
-                    "-",
-                    "-",
-                    "-",
-                    "-"
-                ]
-            ],
-
-        y
-    );
+    // FOOTER
 
     addFooter(doc);
+
+    // DOWNLOAD SINGLE PAGE PDF
 
     doc.save("SPL9_Registered_Players.pdf");
 }
