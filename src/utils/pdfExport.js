@@ -1,276 +1,850 @@
 import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
 
-import {
-    roles,
-    MAX_RETENTIONS
-} from "./storage.js";
+// =====================================================
+// COLORS
+// =====================================================
 
 const COLORS = {
     dark: [15, 23, 42],
-    yellow: [250, 204, 21],
-    purple: [126, 34, 206],
-    green: [22, 163, 74],
+    gold: [250, 204, 21],
+    white: [255, 255, 255],
+    text: [30, 41, 59],
+    muted: [100, 116, 139],
+    border: [148, 163, 184],
+    light: [248, 250, 252],
+    alternate: [241, 245, 249],
     blue: [37, 99, 235],
+    green: [22, 163, 74],
+    purple: [124, 58, 237],
     red: [220, 38, 38],
-    gray: [100, 116, 139],
-    white: [255, 255, 255]
+    orange: [217, 119, 6]
 };
 
-function formatPoints(points) {
-    return Number(points).toLocaleString("en-IN");
+// =====================================================
+// PLAYER CATEGORIES
+// =====================================================
+
+const CATEGORIES = [
+    {
+        role: "All Rounder",
+        label: "ALL ROUNDERS",
+        name: "All Rounders",
+        color: COLORS.purple
+    },
+    {
+        role: "Batsman",
+        label: "BATSMEN",
+        name: "Batsmen",
+        color: COLORS.blue
+    },
+    {
+        role: "Bowler",
+        label: "BOWLERS",
+        name: "Bowlers",
+        color: COLORS.red
+    },
+    {
+        role: "Next Gen",
+        label: "NEXT GEN",
+        name: "Next Gen",
+        color: COLORS.green
+    }
+];
+
+// =====================================================
+// FORMAT POINTS
+// =====================================================
+
+function formatPoints(value) {
+    return Number(value || 0).toLocaleString("en-IN");
 }
+
+// =====================================================
+// HEX COLOR TO RGB
+// =====================================================
 
 function hexToRgb(hex) {
 
-    const value = hex.replace("#", "");
+    if (!hex || typeof hex !== "string") {
+        return COLORS.blue;
+    }
+
+    let value = hex.replace("#", "");
+
+    if (value.length === 3) {
+        value = value
+            .split("")
+            .map(char => char + char)
+            .join("");
+    }
+
+    if (!/^[0-9a-fA-F]{6}$/.test(value)) {
+        return COLORS.blue;
+    }
+
+    const number = parseInt(value, 16);
 
     return [
-        parseInt(value.substring(0, 2), 16),
-        parseInt(value.substring(2, 4), 16),
-        parseInt(value.substring(4, 6), 16)
+        (number >> 16) & 255,
+        (number >> 8) & 255,
+        number & 255
     ];
 }
 
-// CREATE PDF DOCUMENT
+// =====================================================
+// CREATE PDF
+// =====================================================
 
-function createDocument(title) {
+function createDocument() {
 
-    const doc = new jsPDF({
-        orientation: "portrait",
+    return new jsPDF({
+        orientation: "landscape",
         unit: "mm",
         format: "a4"
     });
-
-    addHeader(doc, title);
-
-    return doc;
 }
 
-// PDF HEADER
+// =====================================================
+// AUTOMATIC TEXT FITTING
+// =====================================================
+
+function drawFittedText(
+    doc,
+    value,
+    x,
+    y,
+    maxWidth,
+    fontSize = 10,
+    color = COLORS.text,
+    fontStyle = "normal",
+    align = "left"
+) {
+
+    const text = String(value ?? "");
+
+    doc.setFont("helvetica", fontStyle);
+    doc.setFontSize(fontSize);
+    doc.setTextColor(...color);
+
+    const textWidth = doc.getTextWidth(text);
+
+    if (textWidth > maxWidth && textWidth > 0) {
+
+        doc.setFontSize(
+            fontSize * maxWidth / textWidth
+        );
+    }
+
+    doc.text(text, x, y, { align });
+}
+
+// =====================================================
+// COMMON PDF HEADER
+// =====================================================
 
 function addHeader(doc, title) {
 
     const width = doc.internal.pageSize.getWidth();
 
     doc.setFillColor(...COLORS.dark);
+    doc.rect(0, 0, width, 28, "F");
 
-    doc.rect(0, 0, width, 39, "F");
+    doc.setFillColor(...COLORS.gold);
+    doc.rect(0, 28, width, 1.2, "F");
 
-    doc.setTextColor(...COLORS.yellow);
-
-    doc.setFont("helvetica", "bold");
-
-    doc.setFontSize(23);
-
-    doc.text(
+    drawFittedText(
+        doc,
         "SPL SEASON 9",
         width / 2,
-        13,
-        { align: "center" }
+        9,
+        width - 20,
+        23,
+        COLORS.gold,
+        "bold",
+        "center"
     );
 
-    doc.setTextColor(...COLORS.white);
-
-    doc.setFontSize(12);
-
-    doc.text(
+    drawFittedText(
+        doc,
         "Suraiahpalli Premier League",
         width / 2,
-        22,
-        { align: "center" }
+        16,
+        width - 20,
+        12,
+        COLORS.white,
+        "normal",
+        "center"
     );
 
-    doc.setFontSize(10);
-
-    doc.setFont("helvetica", "normal");
-
-    doc.text(
-        title,
+    drawFittedText(
+        doc,
+        title.toUpperCase(),
         width / 2,
-        31,
-        { align: "center" }
+        23,
+        width - 20,
+        11,
+        COLORS.white,
+        "bold",
+        "center"
     );
-
-    doc.setTextColor(...COLORS.dark);
 }
 
-// PDF FOOTER
+// =====================================================
+// COMMON PDF FOOTER
+// =====================================================
 
 function addFooter(doc) {
 
     const totalPages = doc.getNumberOfPages();
 
-    const width = doc.internal.pageSize.getWidth();
-
-    const height = doc.internal.pageSize.getHeight();
-
-    const generatedDate = new Date()
-        .toLocaleString("en-IN");
+    const generatedDate = new Date().toLocaleDateString(
+        "en-IN",
+        {
+            day: "2-digit",
+            month: "short",
+            year: "numeric"
+        }
+    );
 
     for (let page = 1; page <= totalPages; page++) {
 
         doc.setPage(page);
 
-        doc.setDrawColor(203, 213, 225);
+        const width = doc.internal.pageSize.getWidth();
+        const height = doc.internal.pageSize.getHeight();
+
+        doc.setDrawColor(...COLORS.border);
+        doc.setLineWidth(0.25);
 
         doc.line(
-            14,
-            height - 17,
-            width - 14,
-            height - 17
+            10,
+            height - 12,
+            width - 10,
+            height - 12
         );
 
-        doc.setFont("helvetica", "normal");
-
-        doc.setFontSize(8);
-
-        doc.setTextColor(...COLORS.gray);
-
-        doc.text(
-            "SPL Season 9 | Official Auction Report",
-            14,
-            height - 11
+        drawFittedText(
+            doc,
+            "SPL Season 9 | Suraiahpalli Premier League",
+            10,
+            height - 6,
+            120,
+            8,
+            COLORS.muted
         );
 
-        doc.text(
-            `Page ${page} of ${totalPages}`,
-            width - 14,
-            height - 11,
-            { align: "right" }
-        );
-
-        doc.text(
+        drawFittedText(
+            doc,
             `Generated: ${generatedDate}`,
-            14,
-            height - 6
+            width / 2,
+            height - 6,
+            80,
+            8,
+            COLORS.muted,
+            "normal",
+            "center"
+        );
+
+        drawFittedText(
+            doc,
+            `Page ${page} of ${totalPages}`,
+            width - 10,
+            height - 6,
+            40,
+            8,
+            COLORS.muted,
+            "normal",
+            "right"
         );
     }
 }
 
-// ENSURE CONTENT FITS ON PAGE
-
-function ensureSpace(doc, y, requiredHeight = 25) {
-
-    const pageHeight =
-        doc.internal.pageSize.getHeight();
-
-    if (y + requiredHeight > pageHeight - 22) {
-
-        doc.addPage();
-
-        return 18;
-    }
-
-    return y;
-}
-
+// =====================================================
 // SECTION TITLE
+// =====================================================
 
-function addSectionTitle(doc, title, y, color) {
-
-    y = ensureSpace(doc, y, 22);
+function addSectionTitle(
+    doc,
+    title,
+    y,
+    color = COLORS.dark
+) {
 
     const width = doc.internal.pageSize.getWidth();
 
     doc.setFillColor(...color);
 
     doc.roundedRect(
-        14,
-        y,
-        width - 28,
         10,
-        2,
-        2,
+        y,
+        width - 20,
+        7,
+        1.2,
+        1.2,
         "F"
     );
 
-    doc.setTextColor(...COLORS.white);
+    drawFittedText(
+        doc,
+        title,
+        13,
+        y + 4.8,
+        width - 26,
+        10,
+        COLORS.white,
+        "bold"
+    );
 
-    doc.setFont("helvetica", "bold");
-
-    doc.setFontSize(11);
-
-    doc.text(title, 18, y + 6.5);
-
-    doc.setTextColor(...COLORS.dark);
-
-    return y + 14;
+    return y + 9;
 }
 
-// REUSABLE TABLE
+// =====================================================
+// STATISTIC CARDS
+// =====================================================
 
-function createTable(
+function drawStatCards(
+    doc,
+    cards,
+    y,
+    cardHeight = 15
+) {
+
+    const width = doc.internal.pageSize.getWidth();
+
+    const margin = 10;
+    const gap = 3;
+
+    const cardWidth =
+        (
+            width -
+            margin * 2 -
+            gap * (cards.length - 1)
+        ) / cards.length;
+
+    cards.forEach((card, index) => {
+
+        const x =
+            margin + index * (cardWidth + gap);
+
+        doc.setFillColor(...COLORS.light);
+        doc.setDrawColor(...COLORS.border);
+        doc.setLineWidth(0.2);
+
+        doc.roundedRect(
+            x,
+            y,
+            cardWidth,
+            cardHeight,
+            1.5,
+            1.5,
+            "FD"
+        );
+
+        drawFittedText(
+            doc,
+            card.value,
+            x + cardWidth / 2,
+            y + cardHeight * 0.43,
+            cardWidth - 5,
+            16,
+            card.color || COLORS.dark,
+            "bold",
+            "center"
+        );
+
+        drawFittedText(
+            doc,
+            card.label,
+            x + cardWidth / 2,
+            y + cardHeight * 0.80,
+            cardWidth - 5,
+            8.5,
+            COLORS.muted,
+            "bold",
+            "center"
+        );
+    });
+
+    return y + cardHeight + 3;
+}
+
+// =====================================================
+// REUSABLE GRID TABLE
+// Includes vertical and horizontal borders
+// =====================================================
+
+function drawGridTable(
     doc,
     headers,
     rows,
     startY,
-    color = COLORS.dark,
-    foot = []
+    options = {}
 ) {
 
-    autoTable(doc, {
+    const width = doc.internal.pageSize.getWidth();
 
+    const margin = options.margin ?? 10;
+    const tableWidth = width - margin * 2;
+
+    const headerHeight = options.headerHeight ?? 7;
+    const rowHeight = options.rowHeight ?? 6;
+
+    const headerColor =
+        options.headerColor || COLORS.dark;
+
+    const fontSize = options.fontSize ?? 9;
+
+    const weights =
+        options.columnWeights ||
+        headers.map(() => 1);
+
+    const totalWeight = weights.reduce(
+        (sum, weight) => sum + weight,
+        0
+    );
+
+    const columnWidths = weights.map(
+        weight =>
+            tableWidth * weight / totalWeight
+    );
+
+    const totalHeight =
+        headerHeight + rows.length * rowHeight;
+
+    // HEADER BACKGROUND
+
+    doc.setFillColor(...headerColor);
+
+    doc.rect(
+        margin,
         startY,
+        tableWidth,
+        headerHeight,
+        "F"
+    );
 
-        head: [headers],
+    // HEADER TEXT
 
-        body: rows,
+    let currentX = margin;
 
-        foot,
+    headers.forEach((header, index) => {
 
-        theme: "grid",
+        drawFittedText(
+            doc,
+            header,
+            currentX + columnWidths[index] / 2,
+            startY + headerHeight * 0.67,
+            columnWidths[index] - 4,
+            9,
+            COLORS.white,
+            "bold",
+            "center"
+        );
 
-        margin: {
-            top: 18,
-            bottom: 22,
-            left: 14,
-            right: 14
-        },
-
-        styles: {
-            font: "helvetica",
-            fontSize: 9,
-            cellPadding: 3,
-            overflow: "linebreak",
-            valign: "middle",
-            lineColor: [203, 213, 225],
-            lineWidth: 0.15,
-            textColor: COLORS.dark
-        },
-
-        headStyles: {
-            fillColor: color,
-            textColor: COLORS.white,
-            fontStyle: "bold"
-        },
-
-        footStyles: {
-            fillColor: [226, 232, 240],
-            textColor: COLORS.dark,
-            fontStyle: "bold"
-        },
-
-        alternateRowStyles: {
-            fillColor: [248, 250, 252]
-        },
-
-        showHead: "everyPage",
-
-        showFoot: "lastPage",
-
-        rowPageBreak: "avoid"
+        currentX += columnWidths[index];
     });
 
-    return doc.lastAutoTable.finalY + 9;
+    // TABLE BODY
+
+    rows.forEach((row, rowIndex) => {
+
+        const y =
+            startY +
+            headerHeight +
+            rowIndex * rowHeight;
+
+        const isTotal =
+            options.totalRow === true &&
+            rowIndex === rows.length - 1;
+
+        const background = isTotal
+            ? [226, 232, 240]
+            : rowIndex % 2 === 0
+                ? COLORS.light
+                : COLORS.white;
+
+        doc.setFillColor(...background);
+
+        doc.rect(
+            margin,
+            y,
+            tableWidth,
+            rowHeight,
+            "F"
+        );
+
+        let x = margin;
+
+        row.forEach((value, columnIndex) => {
+
+            const alignment =
+                options.alignments?.[columnIndex] ||
+                "center";
+
+            let textX;
+
+            if (alignment === "left") {
+
+                textX = x + 2;
+
+            } else if (alignment === "right") {
+
+                textX =
+                    x + columnWidths[columnIndex] - 2;
+
+            } else {
+
+                textX =
+                    x + columnWidths[columnIndex] / 2;
+            }
+
+            drawFittedText(
+                doc,
+                value,
+                textX,
+                y + rowHeight * 0.67,
+                columnWidths[columnIndex] - 4,
+                Math.min(fontSize, rowHeight * 1.9),
+                COLORS.text,
+                isTotal ? "bold" : "normal",
+                alignment
+            );
+
+            x += columnWidths[columnIndex];
+        });
+    });
+
+    // OUTER BORDER
+
+    doc.setDrawColor(...COLORS.border);
+    doc.setLineWidth(0.3);
+
+    doc.rect(
+        margin,
+        startY,
+        tableWidth,
+        totalHeight,
+        "S"
+    );
+
+    // VERTICAL SEPARATION LINES
+
+    let lineX = margin;
+
+    doc.setDrawColor(...COLORS.muted);
+    doc.setLineWidth(0.35);
+
+    for (
+        let column = 0;
+        column < columnWidths.length - 1;
+        column++
+    ) {
+
+        lineX += columnWidths[column];
+
+        doc.line(
+            lineX,
+            startY,
+            lineX,
+            startY + totalHeight
+        );
+    }
+
+    // HORIZONTAL SEPARATION LINES
+
+    doc.setDrawColor(...COLORS.border);
+    doc.setLineWidth(0.2);
+
+    for (let row = 0; row <= rows.length; row++) {
+
+        const lineY =
+            startY +
+            headerHeight +
+            row * rowHeight;
+
+        doc.line(
+            margin,
+            lineY,
+            margin + tableWidth,
+            lineY
+        );
+    }
+
+    return startY + totalHeight + 3;
 }
 
-// TEAM DETAILS
+// =====================================================
+// PLAYER NAME WITH SMALL POINTS IN BRACKETS
+// =====================================================
+
+function drawPlayerName(
+    doc,
+    player,
+    x,
+    y,
+    cellWidth,
+    rowHeight,
+    showPoints
+) {
+
+    if (!player) {
+        return;
+    }
+
+    const name = String(
+        player.name || "Unknown Player"
+    );
+
+    const points = showPoints
+        ? ` (${formatPoints(player.points)})`
+        : "";
+
+    let nameSize = Math.min(
+        11,
+        rowHeight * 1.9
+    );
+
+    let pointsSize = nameSize * 0.75;
+
+    doc.setFont("helvetica", "normal");
+
+    doc.setFontSize(nameSize);
+
+    let nameWidth = doc.getTextWidth(name);
+
+    doc.setFontSize(pointsSize);
+
+    let pointsWidth = doc.getTextWidth(points);
+
+    const availableWidth = cellWidth - 5;
+
+    const combinedWidth =
+        nameWidth + pointsWidth;
+
+    // Automatically reduce long names
+
+    if (combinedWidth > availableWidth) {
+
+        const scale =
+            availableWidth / combinedWidth;
+
+        nameSize *= scale;
+        pointsSize *= scale;
+
+        doc.setFontSize(nameSize);
+        nameWidth = doc.getTextWidth(name);
+
+        doc.setFontSize(pointsSize);
+        pointsWidth = doc.getTextWidth(points);
+    }
+
+    const textX =
+        x +
+        (
+            cellWidth -
+            nameWidth -
+            pointsWidth
+        ) / 2;
+
+    const baseline =
+        y + rowHeight * 0.65;
+
+    // PLAYER NAME
+
+    doc.setFontSize(nameSize);
+    doc.setTextColor(...COLORS.text);
+
+    doc.text(
+        name,
+        textX,
+        baseline
+    );
+
+    // POINTS IN SMALL BRACKETS
+
+    if (showPoints) {
+
+        doc.setFontSize(pointsSize);
+        doc.setTextColor(...COLORS.muted);
+
+        doc.text(
+            points,
+            textX + nameWidth,
+            baseline
+        );
+    }
+}
+
+// =====================================================
+// FOUR COLUMN PLAYER TABLE
+// =====================================================
+
+function drawPlayerGrid(
+    doc,
+    categories,
+    startY,
+    maximumHeight,
+    showPoints = true
+) {
+
+    const width = doc.internal.pageSize.getWidth();
+
+    const margin = 10;
+
+    const tableWidth = width - margin * 2;
+
+    const columnWidth = tableWidth / 4;
+
+    const headerHeight = 7;
+
+    const rowCount = Math.max(
+        1,
+        ...categories.map(
+            category => category.players.length
+        )
+    );
+
+    const rowHeight = Math.min(
+        showPoints ? 8 : 7,
+        (maximumHeight - headerHeight) / rowCount
+    );
+
+    const totalHeight =
+        headerHeight + rowCount * rowHeight;
+
+    // CATEGORY HEADERS
+
+    categories.forEach((category, index) => {
+
+        const x =
+            margin + index * columnWidth;
+
+        doc.setFillColor(...COLORS.dark);
+
+        doc.rect(
+            x,
+            startY,
+            columnWidth,
+            headerHeight,
+            "F"
+        );
+
+        drawFittedText(
+            doc,
+            category.label,
+            x + columnWidth / 2,
+            startY + 4.8,
+            columnWidth - 4,
+            10,
+            COLORS.white,
+            "bold",
+            "center"
+        );
+    });
+
+    // PLAYER ROWS
+
+    for (let row = 0; row < rowCount; row++) {
+
+        const y =
+            startY +
+            headerHeight +
+            row * rowHeight;
+
+        const background =
+            row % 2 === 0
+                ? COLORS.alternate
+                : COLORS.white;
+
+        doc.setFillColor(...background);
+
+        doc.rect(
+            margin,
+            y,
+            tableWidth,
+            rowHeight,
+            "F"
+        );
+
+        categories.forEach((category, column) => {
+
+            const player = category.players[row];
+
+            drawPlayerName(
+                doc,
+                player,
+                margin + column * columnWidth,
+                y,
+                columnWidth,
+                rowHeight,
+                showPoints
+            );
+        });
+    }
+
+    // OUTER BORDER
+
+    doc.setDrawColor(...COLORS.border);
+    doc.setLineWidth(0.35);
+
+    doc.rect(
+        margin,
+        startY,
+        tableWidth,
+        totalHeight,
+        "S"
+    );
+
+    // VERTICAL COLUMN SEPARATION LINES
+
+    doc.setDrawColor(...COLORS.muted);
+    doc.setLineWidth(0.4);
+
+    for (let column = 1; column < 4; column++) {
+
+        const x =
+            margin + column * columnWidth;
+
+        doc.line(
+            x,
+            startY,
+            x,
+            startY + totalHeight
+        );
+    }
+
+    // HORIZONTAL ROW SEPARATION LINES
+
+    doc.setDrawColor(...COLORS.border);
+    doc.setLineWidth(0.2);
+
+    for (let row = 0; row <= rowCount; row++) {
+
+        const y =
+            startY +
+            headerHeight +
+            row * rowHeight;
+
+        doc.line(
+            margin,
+            y,
+            margin + tableWidth,
+            y
+        );
+    }
+
+    return startY + totalHeight + 3;
+}
+
+// =====================================================
+// GET TEAM DETAILS
+// =====================================================
 
 function getTeamDetails(data, team) {
 
     const transactions = data.transactions.filter(
-        t => t.teamId === team.id
+        transaction =>
+            String(transaction.teamId) === String(team.id)
     );
 
     const players = transactions.map(transaction => {
@@ -281,10 +855,18 @@ function getTeamDetails(data, team) {
 
         return {
             id: transaction.playerId,
-            name: player?.name ?? "Unknown Player",
-            role: player?.role ?? "Unknown",
-            type: transaction.type ?? "Sold",
-            points: transaction.points
+
+            name:
+                player?.name || "Unknown Player",
+
+            role:
+                player?.role || "Unknown",
+
+            type:
+                transaction.type || "Sold",
+
+            points:
+                Number(transaction.points || 0)
         };
     });
 
@@ -305,38 +887,24 @@ function getTeamDetails(data, team) {
     ).length;
 
     const retentionSpent = retainedPlayers.reduce(
-        (sum, player) => sum + player.points,
+        (sum, player) =>
+            sum + player.points,
         0
     );
 
     const auctionSpent = soldPlayers.reduce(
-        (sum, player) => sum + player.points,
+        (sum, player) =>
+            sum + player.points,
         0
     );
 
-    const spent = retentionSpent + auctionSpent;
+    const spent =
+        retentionSpent + auctionSpent;
 
-    const remaining = team.budget - spent;
-
-    const squadSize = players.length;
-
-    const availableSlots = Math.max(
-        0,
-        data.settings.maxSquadSize - squadSize
-    );
-
-    const minimumRequired = Math.max(
-        0,
-        data.settings.minSquadSize - squadSize
-    );
-
-    const retentionSlots = Math.max(
-        0,
-        MAX_RETENTIONS - retainedPlayers.length
-    );
+    const remaining =
+        Number(team.budget || 0) - spent;
 
     return {
-
         players,
         retainedPlayers,
         soldPlayers,
@@ -346,882 +914,544 @@ function getTeamDetails(data, team) {
         auctionSpent,
         spent,
         remaining,
-        squadSize,
-        availableSlots,
-        minimumRequired,
-        retentionSlots
+        squadSize: players.length
     };
 }
 
-// FIT TEXT INSIDE A CELL WITHOUT CUTTING NAMES
+// =====================================================
+// GROUP PLAYERS BY CATEGORY
+// =====================================================
 
-function drawFittedText(
-    doc,
-    text,
-    x,
-    y,
-    maxWidth,
-    fontSize,
-    align = "left"
+function getCategoryDetails(
+    players,
+    sortByPoints = false
 ) {
 
-    const value = String(text ?? "")
-        .replace(/\s+/g, " ")
-        .trim();
+    return CATEGORIES.map(category => {
 
-    if (!value) {
-        return;
-    }
+        const categoryPlayers = players.filter(
+            player => player.role === category.role
+        );
 
-    doc.setFontSize(fontSize);
+        if (sortByPoints) {
 
-    const textWidth = doc.getTextWidth(value);
-
-    if (textWidth > maxWidth) {
-
-        const fittedSize =
-            fontSize * (maxWidth / textWidth) * 0.98;
-
-        doc.setFontSize(fittedSize);
-    }
-
-    doc.text(
-        value,
-        x,
-        y,
-        {
-            align,
-            baseline: "middle"
+            categoryPlayers.sort(
+                (a, b) =>
+                    Number(b.points || 0) -
+                    Number(a.points || 0) ||
+                    String(a.name).localeCompare(
+                        String(b.name)
+                    )
+            );
         }
+
+        return {
+            ...category,
+
+            players: categoryPlayers,
+
+            count: categoryPlayers.length,
+
+            retained: categoryPlayers.filter(
+                player =>
+                    player.type === "Retained"
+            ).length,
+
+            purchased: categoryPlayers.filter(
+                player =>
+                    player.type !== "Retained"
+            ).length,
+
+            points: categoryPlayers.reduce(
+                (sum, player) =>
+                    sum + Number(player.points || 0),
+                0
+            )
+        };
+    });
+}
+
+// =====================================================
+// FIND UNRECOGNIZED CATEGORY PLAYERS
+// =====================================================
+
+function getUnknownPlayers(players) {
+
+    return players.filter(
+        player => !CATEGORIES.some(
+            category =>
+                category.role === player.role
+        )
     );
 }
 
+// =====================================================
 // REGISTERED PLAYERS PDF
-// SINGLE PAGE - FOUR CATEGORY COLUMNS
+// Single page with four category columns
+// =====================================================
 
 export function downloadPlayersPDF(data) {
 
-    const doc = new jsPDF({
-        orientation: "landscape",
-        unit: "mm",
-        format: "a4"
-    });
+    const doc = createDocument();
 
     const width = doc.internal.pageSize.getWidth();
-
     const height = doc.internal.pageSize.getHeight();
 
-    const totalPlayers = data.players.length;
-
-    const margin = 10;
-
-    const tableWidth = width - margin * 2;
-
-    const columnWidth = tableWidth / 4;
-
-    // CATEGORY WISE PLAYERS
-
-    const allRounders = data.players.filter(
-        p => p.role === "All Rounder"
+    addHeader(
+        doc,
+        "Registered Players List"
     );
 
-    const batsmen = data.players.filter(
-        p => p.role === "Batsman"
-    );
-
-    const bowlers = data.players.filter(
-        p => p.role === "Bowler"
-    );
-
-    const nextGen = data.players.filter(
-        p => p.role === "Next Gen"
-    );
-
-    const categories = [
-
-        {
-            label: "ALL ROUNDERS",
-            displayName: "All Rounders",
-            players: allRounders,
-            color: COLORS.purple
-        },
-
-        {
-            label: "BATSMEN",
-            displayName: "Batsmen",
-            players: batsmen,
-            color: COLORS.blue
-        },
-
-        {
-            label: "BOWLERS",
-            displayName: "Bowlers",
-            players: bowlers,
-            color: COLORS.red
-        },
-
-        {
-            label: "NEXT GEN",
-            displayName: "Next Gen",
-            players: nextGen,
-            color: COLORS.green
-        }
-    ];
-
-    // COMPACT PDF HEADER
-
-    doc.setFillColor(...COLORS.dark);
-
-    doc.rect(
-        0,
-        0,
-        width,
-        28,
-        "F"
-    );
-
-    doc.setFont("helvetica", "bold");
-
-    doc.setFontSize(21);
-
-    doc.setTextColor(...COLORS.yellow);
-
-    doc.text(
-        "SPL SEASON 9",
-        width / 2,
-        10,
-        { align: "center" }
-    );
-
-    doc.setFontSize(11);
-
-    doc.setTextColor(...COLORS.white);
-
-    doc.text(
-        "Suraiahpalli Premier League",
-        width / 2,
-        17,
-        { align: "center" }
-    );
-
-    doc.setFont("helvetica", "normal");
-
-    doc.setFontSize(9);
-
-    doc.text(
-        "Registered Players List",
-        width / 2,
-        24,
-        { align: "center" }
+    const categories = getCategoryDetails(
+        data.players
     );
 
     // TOTAL REGISTERED PLAYERS
 
-    doc.setFont("helvetica", "bold");
-
-    doc.setFontSize(13);
-
-    doc.setTextColor(...COLORS.dark);
-
-    doc.text(
-        `Total Registered Players: ${totalPlayers}`,
+    drawFittedText(
+        doc,
+        `Total Registered Players: ${data.players.length}`,
         width / 2,
         35,
-        { align: "center" }
+        width - 20,
+        15,
+        COLORS.dark,
+        "bold",
+        "center"
     );
 
-    // CATEGORY COUNT CARDS
+    // INDIVIDUAL CATEGORY COUNTS
 
-    const cardGap = 3;
-
-    const cardWidth =
-        (tableWidth - cardGap * 3) / 4;
-
-    const cardY = 39;
-
-    const cardHeight = 14;
-
-    categories.forEach((category, index) => {
-
-        const x =
-            margin + index * (cardWidth + cardGap);
-
-        doc.setFillColor(248, 250, 252);
-
-        doc.setDrawColor(203, 213, 225);
-
-        doc.setLineWidth(0.2);
-
-        doc.roundedRect(
-            x,
-            cardY,
-            cardWidth,
-            cardHeight,
-            1.5,
-            1.5,
-            "FD"
-        );
-
-        doc.setFont("helvetica", "bold");
-
-        doc.setFontSize(13);
-
-        doc.setTextColor(...category.color);
-
-        doc.text(
-            String(category.players.length),
-            x + cardWidth / 2,
-            cardY + 5.5,
-            { align: "center" }
-        );
-
-        doc.setFontSize(8);
-
-        doc.setTextColor(...COLORS.dark);
-
-        doc.text(
-            category.displayName,
-            x + cardWidth / 2,
-            cardY + 11,
-            { align: "center" }
-        );
-    });
-
-    // CHECK UNRECOGNIZED PLAYER CATEGORIES
-
-    const recognizedRoles = [
-        "All Rounder",
-        "Batsman",
-        "Bowler",
-        "Next Gen"
-    ];
-
-    const otherPlayers = data.players.filter(
-        player => !recognizedRoles.includes(player.role)
+    drawStatCards(
+        doc,
+        categories.map(category => ({
+            label: category.label,
+            value: category.count,
+            color: category.color
+        })),
+        39,
+        14
     );
 
     let tableStartY = 57;
 
-    if (otherPlayers.length > 0) {
+    // UNRECOGNIZED CATEGORY WARNING
 
-        doc.setFont("helvetica", "normal");
+    const unknownPlayers = getUnknownPlayers(
+        data.players
+    );
 
-        doc.setFontSize(7);
+    if (unknownPlayers.length > 0) {
 
-        doc.setTextColor(...COLORS.red);
-
-        doc.text(
-            `${otherPlayers.length} players have unrecognized categories and are not included in the table.`,
-            margin,
-            57
+        drawFittedText(
+            doc,
+            `${unknownPlayers.length} players have unrecognized categories and are not included in the table.`,
+            10,
+            57,
+            width - 20,
+            8,
+            COLORS.red
         );
 
         tableStartY = 61;
     }
 
-    // FIND MAXIMUM CATEGORY SIZE
+    // SINGLE PAGE FOUR COLUMN TABLE
 
-    const maxRows = Math.max(
-        allRounders.length,
-        batsmen.length,
-        bowlers.length,
-        nextGen.length,
-        1
+    drawPlayerGrid(
+        doc,
+        categories,
+        tableStartY,
+        height - 22 - tableStartY,
+        false
     );
 
-    // SINGLE PAGE HEIGHT CALCULATION
+    addFooter(doc);
 
-    const tableHeaderHeight = 7;
+    doc.save(
+        "SPL9_Registered_Players.pdf"
+    );
+}
 
-    const footerSpace = 22;
+// =====================================================
+// SHARED INDIVIDUAL TEAM PAGE
+// Used in both team reports
+// =====================================================
 
-    const tableBottom = height - footerSpace;
+function drawTeamPage(doc, data, team) {
 
-    const availableBodyHeight =
-        tableBottom -
-        tableStartY -
-        tableHeaderHeight;
+    const width = doc.internal.pageSize.getWidth();
+    const height = doc.internal.pageSize.getHeight();
 
-    // DYNAMIC ROW HEIGHT
-
-    const rowHeight = Math.min(
-        7,
-        availableBodyHeight / maxRows
+    const details = getTeamDetails(
+        data,
+        team
     );
 
-    // DYNAMIC FONT SIZE
+    const categories = getCategoryDetails(
+        details.players,
+        true
+    );
 
-    const fontSize = Math.min(
+    const unknownPlayers = getUnknownPlayers(
+        details.players
+    );
+
+    const teamColor = hexToRgb(
+        team.color
+    );
+
+    // HEADER
+
+    addHeader(
+        doc,
+        "Official Team Squad Report"
+    );
+
+    // TEAM NAME BANNER
+
+    doc.setFillColor(...teamColor);
+
+    doc.roundedRect(
         10,
-        rowHeight * 2
+        33,
+        width - 20,
+        11,
+        1.5,
+        1.5,
+        "F"
     );
 
-    const actualTableHeight =
-        tableHeaderHeight + maxRows * rowHeight;
+    drawFittedText(
+        doc,
+        team.name.toUpperCase(),
+        width / 2,
+        40.5,
+        width - 30,
+        18,
+        COLORS.white,
+        "bold",
+        "center"
+    );
 
-    // DRAW TABLE HEADERS
+    // TEAM STATISTICS
 
-    categories.forEach((category, index) => {
+    let y = drawStatCards(
+        doc,
+        [
+            {
+                label: "SQUAD SIZE",
+                value: details.squadSize,
+                color: COLORS.blue
+            },
+            {
+                label: "INITIAL BUDGET",
+                value: formatPoints(team.budget),
+                color: COLORS.dark
+            },
+            {
+                label: "POINTS SPENT",
+                value: formatPoints(details.spent),
+                color: COLORS.red
+            },
+            {
+                label: "REMAINING POINTS",
+                value: formatPoints(details.remaining),
+                color: COLORS.green
+            }
+        ],
+        47,
+        15
+    );
 
-        const x = margin + index * columnWidth;
+    // RETENTION SUMMARY
 
-        doc.setFillColor(...COLORS.dark);
+    drawFittedText(
+        doc,
+        `Auction Purchased: ${details.soldPlayers.length}` +
+        `   |   Retained: ${details.retainedPlayers.length}` +
+        `   |   Direct Retention: ${details.directRetentions}` +
+        `   |   Paid Retention: ${details.paidRetentions}`,
+        width / 2,
+        y + 2,
+        width - 20,
+        9,
+        COLORS.text,
+        "bold",
+        "center"
+    );
 
-        doc.setDrawColor(203, 213, 225);
+    y += 6;
 
-        doc.setLineWidth(0.15);
+    // UNKNOWN CATEGORY WARNING
 
-        doc.rect(
-            x,
-            tableStartY,
-            columnWidth,
-            tableHeaderHeight,
-            "FD"
-        );
+    if (unknownPlayers.length > 0) {
 
-        doc.setFont("helvetica", "bold");
-
-        doc.setTextColor(...COLORS.white);
+        const unknownNames = unknownPlayers.map(
+            player =>
+                `${player.name} (${formatPoints(player.points)})`
+        ).join(", ");
 
         drawFittedText(
             doc,
-            category.label,
-            x + columnWidth / 2,
-            tableStartY + tableHeaderHeight / 2,
-            columnWidth - 4,
+            `Unrecognized categories: ${unknownNames}`,
             10,
-            "center"
+            y + 2,
+            width - 20,
+            8,
+            COLORS.red
         );
-    });
 
-    // DRAW PLAYER ROWS MANUALLY
-    // THIS PREVENTS AUTOMATIC PAGE BREAKS
+        y += 5;
+    }
 
-    const bodyStartY =
-        tableStartY + tableHeaderHeight;
+    // FINAL SQUAD TITLE
 
-    for (let row = 0; row < maxRows; row++) {
+    y = addSectionTitle(
+        doc,
+        "FINAL TEAM SQUAD",
+        y,
+        teamColor
+    );
 
-        const y =
-            bodyStartY + row * rowHeight;
+    // RESERVE SPACE FOR COMPOSITION
 
-        // ALTERNATE ROW BACKGROUND
+    const compositionHeight =
+        unknownPlayers.length > 0 ? 59 : 53;
 
-        if (row % 2 === 0) {
+    const maximumGridHeight =
+        height -
+        16 -
+        compositionHeight -
+        y;
 
-            doc.setFillColor(248, 250, 252);
+    // FOUR COLUMN SQUAD TABLE
 
-        } else {
+    y = drawPlayerGrid(
+        doc,
+        categories,
+        y,
+        maximumGridHeight,
+        true
+    );
 
-            doc.setFillColor(255, 255, 255);
+    // TOTAL SQUAD COMPOSITION
+
+    y = addSectionTitle(
+        doc,
+        "TOTAL SQUAD COMPOSITION",
+        y,
+        teamColor
+    );
+
+    const compositionRows = categories.map(
+        category => [
+            category.name,
+            category.retained,
+            category.purchased,
+            category.count,
+            formatPoints(category.points)
+        ]
+    );
+
+    // INCLUDE UNKNOWN CATEGORIES IN TOTALS
+
+    if (unknownPlayers.length > 0) {
+
+        compositionRows.push([
+            "Other",
+
+            unknownPlayers.filter(
+                player =>
+                    player.type === "Retained"
+            ).length,
+
+            unknownPlayers.filter(
+                player =>
+                    player.type !== "Retained"
+            ).length,
+
+            unknownPlayers.length,
+
+            formatPoints(
+                unknownPlayers.reduce(
+                    (sum, player) =>
+                        sum + Number(player.points || 0),
+                    0
+                )
+            )
+        ]);
+    }
+
+    // TOTAL ROW
+
+    compositionRows.push([
+        "TOTAL",
+
+        details.retainedPlayers.length,
+
+        details.soldPlayers.length,
+
+        details.squadSize,
+
+        formatPoints(details.spent)
+    ]);
+
+    drawGridTable(
+        doc,
+        [
+            "CATEGORY",
+            "RETAINED",
+            "PURCHASED",
+            "TOTAL PLAYERS",
+            "POINTS SPENT"
+        ],
+        compositionRows,
+        y,
+        {
+            headerColor: COLORS.dark,
+
+            headerHeight: 6,
+
+            rowHeight: 5.5,
+
+            fontSize: 9,
+
+            totalRow: true,
+
+            columnWeights: [
+                1.5,
+                1,
+                1,
+                1,
+                1.2
+            ],
+
+            alignments: [
+                "left",
+                "center",
+                "center",
+                "center",
+                "center"
+            ]
         }
+    );
+}
 
-        doc.rect(
-            margin,
-            y,
-            tableWidth,
-            rowHeight,
-            "F"
-        );
+// =====================================================
+// GET ALL AUCTION BIDS
+// Excludes direct and paid retentions
+// =====================================================
 
-        // DRAW PLAYER NAMES
+function getAuctionBids(data) {
 
-        categories.forEach((category, col) => {
+    return data.transactions
 
-            const x =
-                margin + col * columnWidth;
+        .filter(
+            transaction =>
+                transaction.type !== "Retained"
+        )
 
-            const player = category.players[row];
+        .map(transaction => {
 
-            const name = player?.name ?? "";
-
-            doc.setFont("helvetica", "normal");
-
-            doc.setTextColor(...COLORS.dark);
-
-            drawFittedText(
-                doc,
-                name,
-                x + 2,
-                y + rowHeight / 2,
-                columnWidth - 4,
-                fontSize
+            const player = data.players.find(
+                p => p.id === transaction.playerId
             );
-        });
 
-        // HORIZONTAL GRID LINE
+            const team = data.teams.find(
+                t =>
+                    String(t.id) ===
+                    String(transaction.teamId)
+            );
 
-        doc.setDrawColor(203, 213, 225);
+            return {
+                playerName:
+                    player?.name || "Unknown Player",
 
-        doc.setLineWidth(0.12);
+                role:
+                    player?.role || "Unknown",
 
-        doc.line(
-            margin,
-            y + rowHeight,
-            width - margin,
-            y + rowHeight
+                teamName:
+                    team?.name || "Unknown Team",
+
+                points:
+                    Number(transaction.points || 0)
+            };
+        })
+
+        .sort(
+            (a, b) => b.points - a.points
         );
-    }
-
-    // DRAW VERTICAL GRID LINES
-
-    for (let col = 0; col <= 4; col++) {
-
-        const x = margin + col * columnWidth;
-
-        doc.setDrawColor(203, 213, 225);
-
-        doc.setLineWidth(0.15);
-
-        doc.line(
-            x,
-            tableStartY,
-            x,
-            tableStartY + actualTableHeight
-        );
-    }
-
-    // OUTER TABLE BORDER
-
-    doc.setDrawColor(148, 163, 184);
-
-    doc.setLineWidth(0.2);
-
-    doc.rect(
-        margin,
-        tableStartY,
-        tableWidth,
-        actualTableHeight
-    );
-
-    // FOOTER
-
-    addFooter(doc);
-
-    // DOWNLOAD SINGLE PAGE PDF
-
-    doc.save("SPL9_Registered_Players.pdf");
 }
 
-// TEAM SECTION
+// =====================================================
+// HIGHEST BID INCLUDING TIED PLAYERS
+// =====================================================
 
-function addTeamSection(doc, data, team, startY = 46) {
+function getHighestBids(bids) {
 
-    const details = getTeamDetails(data, team);
-
-    const teamColor = hexToRgb(team.color);
-
-    let y = startY;
-
-    // TEAM HEADER
-
-    y = addSectionTitle(
-        doc,
-        team.name,
-        y,
-        teamColor
-    );
-
-    // TEAM SUMMARY
-
-    y = createTable(
-
-        doc,
-
-        ["Budget & Squad Details", "Value"],
-
-        [
-            [
-                "Initial Budget",
-                formatPoints(team.budget)
-            ],
-
-            [
-                "Auction Points Spent",
-                formatPoints(details.auctionSpent)
-            ],
-
-            [
-                "Retention Points Spent",
-                formatPoints(details.retentionSpent)
-            ],
-
-            [
-                "Total Points Spent",
-                formatPoints(details.spent)
-            ],
-
-            [
-                "Remaining Points",
-                formatPoints(details.remaining)
-            ],
-
-            [
-                "Total Squad Size",
-                `${details.squadSize}/${data.settings.maxSquadSize}`
-            ],
-
-            [
-                "Auction Purchased Players",
-                details.soldPlayers.length
-            ],
-
-            [
-                "Retained Players",
-                `${details.retainedPlayers.length}/${MAX_RETENTIONS}`
-            ],
-
-            [
-                "Direct Retentions",
-                details.directRetentions
-            ],
-
-            [
-                "Paid Retentions",
-                details.paidRetentions
-            ],
-
-            [
-                "Retention Slots Remaining",
-                details.retentionSlots
-            ],
-
-            [
-                "Available Squad Slots",
-                details.availableSlots
-            ],
-
-            [
-                "Minimum Required Players",
-                details.minimumRequired
-            ]
-        ],
-
-        y,
-
-        teamColor
-    );
-
-    // RETAINED PLAYERS
-
-    y = addSectionTitle(
-
-        doc,
-
-        `Retained Players (${details.retainedPlayers.length}/${MAX_RETENTIONS})`,
-
-        y,
-
-        COLORS.purple
-    );
-
-    const retainedRows = details.retainedPlayers.map(
-        (player, index) => [
-
-            index + 1,
-
-            player.name,
-
-            player.role,
-
-            player.points === 0
-                ? "Direct"
-                : "Paid",
-
-            formatPoints(player.points)
-        ]
-    );
-
-    y = createTable(
-
-        doc,
-
-        [
-            "S.No",
-            "Player Name",
-            "Category",
-            "Retention Type",
-            "Points"
-        ],
-
-        retainedRows.length
-            ? retainedRows
-            : [
-                [
-                    "-",
-                    "No retained players",
-                    "-",
-                    "-",
-                    "-"
-                ]
-            ],
-
-        y,
-
-        COLORS.purple,
-
-        [
-            [
-                {
-                    content: "Total Retention Points",
-                    colSpan: 4
-                },
-
-                formatPoints(details.retentionSpent)
-            ]
-        ]
-    );
-
-    // AUCTION PURCHASED PLAYERS
-
-    y = addSectionTitle(
-
-        doc,
-
-        `Auction Purchased Players (${details.soldPlayers.length})`,
-
-        y,
-
-        COLORS.green
-    );
-
-    const soldRows = details.soldPlayers.map(
-        (player, index) => [
-
-            index + 1,
-
-            player.name,
-
-            player.role,
-
-            formatPoints(player.points)
-        ]
-    );
-
-    y = createTable(
-
-        doc,
-
-        [
-            "S.No",
-            "Player Name",
-            "Category",
-            "Sold Points"
-        ],
-
-        soldRows.length
-            ? soldRows
-            : [
-                [
-                    "-",
-                    "No auction purchases",
-                    "-",
-                    "-"
-                ]
-            ],
-
-        y,
-
-        COLORS.green,
-
-        [
-            [
-                {
-                    content: "Total Auction Points",
-                    colSpan: 3
-                },
-
-                formatPoints(details.auctionSpent)
-            ]
-        ]
-    );
-
-    // SQUAD COMPOSITION
-
-    y = addSectionTitle(
-
-        doc,
-
-        "Squad Composition",
-
-        y,
-
-        teamColor
-    );
-
-    const categories = [
-        ...new Set([
-            ...roles,
-            ...details.players.map(p => p.role)
-        ])
-    ];
-
-    const categoryRows = categories.map(role => {
-
-        const retainedCount =
-            details.retainedPlayers.filter(
-                p => p.role === role
-            ).length;
-
-        const soldCount =
-            details.soldPlayers.filter(
-                p => p.role === role
-            ).length;
-
-        return [
-
-            role,
-
-            retainedCount,
-
-            soldCount,
-
-            retainedCount + soldCount
-        ];
-    });
-
-    y = createTable(
-
-        doc,
-
-        [
-            "Category",
-            "Retained",
-            "Purchased",
-            "Total"
-        ],
-
-        categoryRows,
-
-        y,
-
-        teamColor,
-
-        [
-            [
-                "Total Squad",
-                details.retainedPlayers.length,
-                details.soldPlayers.length,
-                details.squadSize
-            ]
-        ]
-    );
-
-    // FINAL SUMMARY
-
-    y = addSectionTitle(
-        doc,
-        "Final Team Summary",
-        y,
-        COLORS.dark
-    );
-
-    y = createTable(
-
-        doc,
-
-        ["Description", "Value"],
-
-        [
-            [
-                "Total Squad",
-                details.squadSize
-            ],
-
-            [
-                "Total Points Spent",
-                formatPoints(details.spent)
-            ],
-
-            [
-                "Remaining Points",
-                formatPoints(details.remaining)
-            ],
-
-            [
-                "Minimum Squad Requirement",
-                details.minimumRequired === 0
-                    ? "Completed"
-                    : `${details.minimumRequired} more players required`
-            ],
-
-            [
-                "Retention Limit",
-                details.retentionSlots === 0
-                    ? "Reached"
-                    : `${details.retentionSlots} slots remaining`
-            ]
-        ],
-
-        y
-    );
-
-    return y;
-}
-
-// INDIVIDUAL TEAM PDF
-
-export function downloadTeamPDF(data, teamId) {
-
-    const team = data.teams.find(
-        t => t.id === Number(teamId)
-    );
-
-    if (!team) {
-
-        throw new Error("Team not found");
+    if (bids.length === 0) {
+        return [];
     }
 
-    const doc = createDocument(
-        `${team.name} - Squad Report`
+    const highestPoints = Math.max(
+        ...bids.map(bid => bid.points)
     );
 
-    addTeamSection(
-        doc,
-        data,
-        team,
-        46
-    );
-
-    addFooter(doc);
-
-    const safeName = team.name
-        .trim()
-        .replace(/[^a-zA-Z0-9_-]+/g, "_");
-
-    doc.save(
-        `SPL9_${safeName || team.id}_Squad.pdf`
+    return bids.filter(
+        bid => bid.points === highestPoints
     );
 }
 
-// ALL TEAMS COMBINED PDF
+// =====================================================
+// LEAGUE AUCTION SUMMARY
+// Dedicated first page
+// =====================================================
 
-export function downloadAllTeamsPDF(data) {
+function drawLeagueSummary(doc, data) {
 
-    const doc = createDocument(
-        "Complete League Auction & Retention Report"
+    const width = doc.internal.pageSize.getWidth();
+
+    addHeader(
+        doc,
+        "League Auction Summary"
     );
 
-    const totalBudget = data.teams.reduce(
-        (sum, team) => sum + team.budget,
-        0
-    );
+    // SOLD TRANSACTIONS
 
     const soldTransactions = data.transactions.filter(
-        t => t.type !== "Retained"
+        transaction =>
+            transaction.type !== "Retained"
     );
+
+    // RETAINED TRANSACTIONS
 
     const retainedTransactions = data.transactions.filter(
-        t => t.type === "Retained"
+        transaction =>
+            transaction.type === "Retained"
     );
 
-    const auctionSpent = soldTransactions.reduce(
-        (sum, t) => sum + t.points,
+    // TOTAL BUDGET
+
+    const totalBudget = data.teams.reduce(
+        (sum, team) =>
+            sum + Number(team.budget || 0),
         0
     );
 
+    // AUCTION SPENT
+
+    const auctionSpent = soldTransactions.reduce(
+        (sum, transaction) =>
+            sum + Number(transaction.points || 0),
+        0
+    );
+
+    // RETENTION SPENT
+
     const retentionSpent = retainedTransactions.reduce(
-        (sum, t) => sum + t.points,
+        (sum, transaction) =>
+            sum + Number(transaction.points || 0),
         0
     );
 
@@ -1231,130 +1461,149 @@ export function downloadAllTeamsPDF(data) {
     const totalRemaining =
         totalBudget - totalSpent;
 
-    const directRetentions =
-        retainedTransactions.filter(
-            t => t.points === 0
-        ).length;
+    // UNSOLD PLAYERS
 
-    const paidRetentions =
-        retainedTransactions.filter(
-            t => t.points > 0
-        ).length;
+    const unsoldCount = data.players.filter(
+        player => player.status === "Unsold"
+    ).length;
 
-    const maximumRetentions =
-        data.teams.length * MAX_RETENTIONS;
+    // AVAILABLE PLAYERS
 
-    let y = 46;
+    const availableCount = data.players.filter(
+        player => player.status === "Available"
+    ).length;
 
-    // LEAGUE SUMMARY
+    // DIRECT RETENTIONS
+
+    const directRetentions = retainedTransactions.filter(
+        transaction =>
+            Number(transaction.points) === 0
+    ).length;
+
+    // PAID RETENTIONS
+
+    const paidRetentions = retainedTransactions.filter(
+        transaction =>
+            Number(transaction.points) > 0
+    ).length;
+
+    // LEAGUE STATISTICS
+
+    let y = drawStatCards(
+        doc,
+        [
+            {
+                label: "TOTAL TEAMS",
+                value: data.teams.length
+            },
+            {
+                label: "REGISTERED",
+                value: data.players.length,
+                color: COLORS.blue
+            },
+            {
+                label: "PURCHASED",
+                value: soldTransactions.length,
+                color: COLORS.green
+            },
+            {
+                label: "RETAINED",
+                value: retainedTransactions.length,
+                color: COLORS.purple
+            },
+            {
+                label: "ALLOCATED",
+                value: data.transactions.length,
+                color: COLORS.green
+            },
+            {
+                label: "UNSOLD",
+                value: unsoldCount,
+                color: COLORS.red
+            }
+        ],
+        33,
+        15
+    );
+
+    // RETENTION DETAILS
+
+    drawFittedText(
+        doc,
+        `Direct Retentions: ${directRetentions}` +
+        `   |   Paid Retentions: ${paidRetentions}` +
+        `   |   Available Players: ${availableCount}`,
+        width / 2,
+        y + 1.5,
+        width - 20,
+        8.5,
+        COLORS.text,
+        "normal",
+        "center"
+    );
+
+    y += 5;
+
+    // =================================================
+    // LEAGUE FINANCIAL SUMMARY
+    // =================================================
 
     y = addSectionTitle(
         doc,
-        "League Auction Summary",
-        y,
-        COLORS.dark
-    );
-
-    y = createTable(
-
-        doc,
-
-        ["Description", "Value"],
-
-        [
-            [
-                "Total Teams",
-                data.teams.length
-            ],
-
-            [
-                "Registered Players",
-                data.players.length
-            ],
-
-            [
-                "Auction Purchased Players",
-                soldTransactions.length
-            ],
-
-            [
-                "Retained Players",
-                `${retainedTransactions.length}/${maximumRetentions}`
-            ],
-
-            [
-                "Direct Retentions",
-                directRetentions
-            ],
-
-            [
-                "Paid Retentions",
-                paidRetentions
-            ],
-
-            [
-                "Total Allocated Players",
-                data.transactions.length
-            ],
-
-            [
-                "Available Players",
-                data.players.filter(
-                    p => p.status === "Available"
-                ).length
-            ],
-
-            [
-                "Unsold Players",
-                data.players.filter(
-                    p => p.status === "Unsold"
-                ).length
-            ],
-
-            [
-                "Total League Budget",
-                formatPoints(totalBudget)
-            ],
-
-            [
-                "Auction Points Spent",
-                formatPoints(auctionSpent)
-            ],
-
-            [
-                "Retention Points Spent",
-                formatPoints(retentionSpent)
-            ],
-
-            [
-                "Total Points Spent",
-                formatPoints(totalSpent)
-            ],
-
-            [
-                "Total Remaining Points",
-                formatPoints(totalRemaining)
-            ]
-        ],
-
+        "LEAGUE FINANCIAL SUMMARY",
         y
     );
 
-    // TEAM COMPARISON
+    y = drawGridTable(
+        doc,
+        [
+            "TOTAL BUDGET",
+            "AUCTION SPENT",
+            "RETENTION SPENT",
+            "TOTAL SPENT",
+            "REMAINING"
+        ],
+        [
+            [
+                formatPoints(totalBudget),
+
+                formatPoints(auctionSpent),
+
+                formatPoints(retentionSpent),
+
+                formatPoints(totalSpent),
+
+                formatPoints(totalRemaining)
+            ]
+        ],
+        y,
+        {
+            headerHeight: 6,
+            rowHeight: 7,
+            fontSize: 11,
+            totalRow: true
+        }
+    );
+
+    // =================================================
+    // TEAM-WISE AUCTION SUMMARY
+    // =================================================
 
     y = addSectionTitle(
         doc,
-        "Team Budget & Squad Comparison",
+        "TEAM-WISE AUCTION SUMMARY",
         y,
         COLORS.blue
     );
 
     const teamRows = data.teams.map(team => {
 
-        const details = getTeamDetails(data, team);
+        const details = getTeamDetails(
+            data,
+            team
+        );
 
         return [
-
             team.name,
 
             details.retainedPlayers.length,
@@ -1371,59 +1620,337 @@ export function downloadAllTeamsPDF(data) {
         ];
     });
 
-    y = createTable(
+    // LEAGUE TOTAL ROW
 
+    teamRows.push([
+        "TOTAL",
+
+        retainedTransactions.length,
+
+        soldTransactions.length,
+
+        data.transactions.length,
+
+        formatPoints(totalBudget),
+
+        formatPoints(totalSpent),
+
+        formatPoints(totalRemaining)
+    ]);
+
+    y = drawGridTable(
         doc,
-
         [
-            "Team",
-            "Retained",
-            "Purchased",
-            "Squad",
-            "Budget",
-            "Spent",
-            "Remaining"
+            "TEAM",
+            "RETAINED",
+            "PURCHASED",
+            "SQUAD",
+            "BUDGET",
+            "SPENT",
+            "REMAINING"
         ],
-
         teamRows,
-
         y,
+        {
+            headerHeight: 6,
 
-        COLORS.blue,
+            rowHeight: Math.min(
+                5.5,
+                27.5 / teamRows.length
+            ),
 
-        [
-            [
-                "Total",
-                retainedTransactions.length,
-                soldTransactions.length,
-                data.transactions.length,
-                formatPoints(totalBudget),
-                formatPoints(totalSpent),
-                formatPoints(totalRemaining)
+            fontSize: 9,
+
+            totalRow: true,
+
+            columnWeights: [
+                1.8,
+                1,
+                1,
+                0.8,
+                1,
+                1,
+                1.2
+            ],
+
+            alignments: [
+                "left",
+                "center",
+                "center",
+                "center",
+                "center",
+                "center",
+                "center"
             ]
-        ]
+        }
     );
 
-    // SEPARATE SECTION FOR EACH TEAM
+    // =================================================
+    // HIGHEST OVERALL AUCTION BID
+    // =================================================
 
-    data.teams.forEach(team => {
+    const auctionBids = getAuctionBids(
+        data
+    );
 
-        doc.addPage();
+    const highestOverall = getHighestBids(
+        auctionBids
+    );
 
-        addHeader(
+    doc.setFillColor(254, 243, 199);
+    doc.setDrawColor(...COLORS.orange);
+    doc.setLineWidth(0.3);
+
+    doc.roundedRect(
+        10,
+        y,
+        width - 20,
+        15,
+        1.5,
+        1.5,
+        "FD"
+    );
+
+    drawFittedText(
+        doc,
+        "HIGHEST BID OF THE AUCTION",
+        width / 2,
+        y + 4,
+        width - 30,
+        10,
+        [146, 64, 14],
+        "bold",
+        "center"
+    );
+
+    if (highestOverall.length > 0) {
+
+        const highestNames = highestOverall.map(
+            bid =>
+                `${bid.playerName} - ${bid.role} - ${bid.teamName}`
+        ).join(" | ");
+
+        // HIGHEST POINTS
+
+        drawFittedText(
             doc,
-            `${team.name} - Squad Report`
+            `${formatPoints(highestOverall[0].points)} POINTS`,
+            width / 2,
+            y + 9.5,
+            width - 30,
+            14,
+            [146, 64, 14],
+            "bold",
+            "center"
         );
 
-        addTeamSection(
+        // PLAYER NAME, CATEGORY AND TEAM
+
+        drawFittedText(
             doc,
-            data,
-            team,
-            46
+            highestNames,
+            width / 2,
+            y + 13,
+            width - 30,
+            9,
+            COLORS.text,
+            "normal",
+            "center"
         );
-    });
+
+    } else {
+
+        drawFittedText(
+            doc,
+            "No auction purchases",
+            width / 2,
+            y + 11,
+            width - 30,
+            10,
+            COLORS.muted,
+            "normal",
+            "center"
+        );
+    }
+
+    y += 18;
+
+    // =================================================
+    // HIGHEST BIDS BY CATEGORY
+    // =================================================
+
+    y = addSectionTitle(
+        doc,
+        "HIGHEST BIDS BY CATEGORY",
+        y,
+        COLORS.dark
+    );
+
+    const highestCategoryRows = CATEGORIES.map(
+        category => {
+
+            const categoryBids = auctionBids.filter(
+                bid =>
+                    bid.role === category.role
+            );
+
+            const highestBids = getHighestBids(
+                categoryBids
+            );
+
+            // NO SOLD PLAYERS IN CATEGORY
+
+            if (highestBids.length === 0) {
+
+                return [
+                    category.role,
+                    "N/A",
+                    "N/A",
+                    "-"
+                ];
+            }
+
+            // HIGHEST BID INCLUDING TIES
+
+            return [
+                category.role,
+
+                highestBids.map(
+                    bid => bid.playerName
+                ).join(" / "),
+
+                highestBids.map(
+                    bid => bid.teamName
+                ).join(" / "),
+
+                formatPoints(
+                    highestBids[0].points
+                )
+            ];
+        }
+    );
+
+    drawGridTable(
+        doc,
+        [
+            "CATEGORY",
+            "PLAYER NAME",
+            "TEAM",
+            "HIGHEST BID"
+        ],
+        highestCategoryRows,
+        y,
+        {
+            headerHeight: 6,
+
+            rowHeight: 5.5,
+
+            fontSize: 9,
+
+            columnWeights: [
+                1,
+                2,
+                1.8,
+                1
+            ],
+
+            alignments: [
+                "left",
+                "left",
+                "left",
+                "center"
+            ]
+        }
+    );
+}
+
+// =====================================================
+// DOWNLOAD INDIVIDUAL TEAM PDF
+// Exactly one dedicated team page
+// =====================================================
+
+export function downloadTeamPDF(data, teamId) {
+
+    const team = data.teams.find(
+        t =>
+            String(t.id) === String(teamId)
+    );
+
+    if (!team) {
+
+        throw new Error(
+            "Team not found"
+        );
+    }
+
+    const doc = createDocument();
+
+    // SAME TEAM PAGE USED IN COMBINED REPORT
+
+    drawTeamPage(
+        doc,
+        data,
+        team
+    );
 
     addFooter(doc);
 
-    doc.save("SPL9_All_Teams_Squads.pdf");
+    const safeName = team.name
+        .trim()
+        .replace(
+            /[^a-zA-Z0-9_-]+/g,
+            "_"
+        );
+
+    doc.save(
+        `SPL9_${safeName || team.id}_Squad.pdf`
+    );
+}
+
+// =====================================================
+// DOWNLOAD ALL TEAMS PDF
+//
+// PAGE 1 - LEAGUE AUCTION SUMMARY
+// PAGE 2 - TEAM 1
+// PAGE 3 - TEAM 2
+// PAGE 4 - TEAM 3
+// PAGE 5 - TEAM 4
+// =====================================================
+
+export function downloadAllTeamsPDF(data) {
+
+    const doc = createDocument();
+
+    // PAGE 1 - LEAGUE SUMMARY
+
+    drawLeagueSummary(
+        doc,
+        data
+    );
+
+    // DEDICATED PAGE FOR EACH TEAM
+
+    data.teams.forEach(team => {
+
+        doc.addPage(
+            "a4",
+            "landscape"
+        );
+
+        drawTeamPage(
+            doc,
+            data,
+            team
+        );
+    });
+
+    // ADD PAGE NUMBERS
+
+    addFooter(doc);
+
+    // DOWNLOAD FINAL REPORT
+
+    doc.save(
+        "SPL9_All_Teams_Squads.pdf"
+    );
 }
